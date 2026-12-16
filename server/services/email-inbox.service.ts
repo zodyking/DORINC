@@ -1134,6 +1134,12 @@ export async function ingestInboundEmail(db: Db, input: {
       }
     }
 
+    void import('./check-mail.service').then(({ enqueueCheckExtractIfNeeded }) =>
+      enqueueCheckExtractIfNeeded(db, message!.id, input.subject, message!.body, input.attachments ?? []),
+    ).catch((err) => {
+      console.warn('[email-inbox] check extract enqueue failed', err)
+    })
+
     return { skipped: false as const, conversationId, messageId: message!.id }
   }
 

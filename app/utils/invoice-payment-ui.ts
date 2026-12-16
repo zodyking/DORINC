@@ -1,6 +1,6 @@
 // Record payment form helpers (mockup: PAGE: RECORD PAYMENT / P1-25).
 
-import { compareMoney } from '#shared/money'
+import { compareMoney, subtractMoney } from '#shared/money'
 
 export const PAYMENT_METHODS = [
   { value: 'ach', label: 'ACH' },
@@ -40,4 +40,28 @@ export function projectedBalanceAfterPayment(balanceDue: string, paymentAmount: 
 
 export function willMarkFullyPaid(balanceDue: string, paymentAmount: string): boolean {
   return compareMoney(paymentAmount, balanceDue) >= 0
+}
+
+/** Fill open invoices oldest-due first. Later invoices stay blank when the payment runs out. */
+export function allocatePaymentOldestFirst(
+  amount: string,
+  invoices: Array<{ id: string, balanceDue: string, dueDate?: string | null, invoiceDate?: string | null }>,
+): Record<string, string> {
+  const sorted = [...invoices].sort((a, b) => {
+    const left = a.dueDate || a.invoiceDate || ''
+    const right = b.dueDate || b.invoiceDate || ''
+    return left.localeCompare(right)
+  })
+  const out: Record<string, string> = {}
+  let remaining = amount.trim() || '0'
+  for (const invoice of sorted) {
+    if (compareMoney(remaining, '0') <= 0) {
+      out[invoice.id] = ''
+      continue
+    }
+    const slice = compareMoney(remaining, invoice.balanceDue) >= 0 ? invoice.balanceDue : remaining
+    out[invoice.id] = compareMoney(slice, '0') > 0 ? slice : ''
+    remaining = subtractMoney(remaining, slice)
+  }
+  return out
 }

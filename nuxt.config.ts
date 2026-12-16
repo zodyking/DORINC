@@ -85,6 +85,9 @@ export default defineNuxtConfig({
     experimental: {
       tasks: true,
     },
+    externals: {
+      external: ['@napi-rs/canvas'],
+    },
     routeRules: {
       '/sw.js': { headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' } },
       '/_nuxt/**': { headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } },

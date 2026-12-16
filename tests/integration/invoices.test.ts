@@ -26,6 +26,8 @@ import {
 import { createServiceLog as createLog } from '../../server/services/service-logs.service'
 import { createVehicle } from '../../server/services/vehicles.service'
 import { formatInvoiceNumber, invoiceLineItems, invoices } from '../../server/db/schema/invoices'
+import { paymentApplications, payments } from '../../server/db/schema/payments'
+import { listPaymentsForInvoice, recordPayment, voidPayment } from '../../server/services/payments.service'
 import { customers } from '../../server/db/schema/customers'
 import { vehicles } from '../../server/db/schema/vehicles'
 import { serviceLogs } from '../../server/db/schema/service-logs'
@@ -86,6 +88,8 @@ afterAll(async () => {
     .where(eq(invoices.customerId, customer.id))
   const invoiceIds = invoiceRows.map(r => r.id)
   if (invoiceIds.length) {
+    await db.delete(paymentApplications).where(inArray(paymentApplications.invoiceId, invoiceIds))
+    await db.delete(payments).where(eq(payments.customerId, customer.id))
     await db.delete(invoiceLineItems).where(inArray(invoiceLineItems.invoiceId, invoiceIds))
     await db.delete(invoices).where(inArray(invoices.id, invoiceIds))
   }
@@ -417,6 +421,51 @@ describe('P1-21 status transitions (SPEC §6.5)', () => {
       paymentAmount: (Number.parseFloat(sent.balanceDue) + 1).toFixed(2),
     })).rejects.toThrow('OVERPAYMENT')
   })
+
+  it('writes a ledger row when an invoice is marked paid', async () => {
+    const invoice = await draftWithLine()
+    await sendAndDeliverInvoice(db, pool, invoice.id, ACTOR)
+    await markInvoicePaid(db, invoice.id, ACTOR, { method: 'cash', reference: 'drawer' })
+    const rows = await listPaymentsForInvoice(db, invoice.id)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.method).toBe('cash')
+    expect(rows[0]?.reference).toBe('drawer')
+  })
+
+  it('splits one check across invoices and voids every slice', async () => {
+    const first = await draftWithLine()
+    const second = await draftWithLine()
+    await sendAndDeliverInvoice(db, pool, first.id, ACTOR)
+    await sendAndDeliverInvoice(db, pool, second.id, ACTOR)
+
+    const recorded = await recordPayment(db, ACTOR, {
+      customerId: customer.id,
+      amount: '150.00',
+      paidAt: '2026-04-01',
+      method: 'check',
+      reference: '1042',
+      applications: [
+        { invoiceId: first.id, amount: '100.00' },
+        { invoiceId: second.id, amount: '50.00' },
+      ],
+    })
+
+    const afterFirst = await getInvoice(db, first.id)
+    const afterSecond = await getInvoice(db, second.id)
+    expect(afterFirst.status).toBe('sent')
+    expect(afterFirst.amountPaid).toBe('100.00')
+    expect(afterSecond.amountPaid).toBe('50.00')
+    expect(afterSecond.status).toBe('sent')
+
+    await voidPayment(db, recorded.payment.id, ACTOR)
+    const voidedFirst = await getInvoice(db, first.id)
+    const voidedSecond = await getInvoice(db, second.id)
+    expect(voidedFirst.amountPaid).toBe('0.00')
+    expect(voidedSecond.amountPaid).toBe('0.00')
+    expect(voidedFirst.status).toBe('sent')
+    expect(voidedSecond.status).toBe('sent')
+    expect(await listPaymentsForInvoice(db, first.id)).toHaveLength(0)
+  })
 })
 
 describe('invoice tax from business settings', () => {
@@ -555,6 +604,7 @@ describe('invoice tax exemption sync on save', () => {
     expect(afterRemoveExemption.taxAmount).toBe('100.00')
     expect(afterRemoveExemption.total).toBe('1100.00')
 
+    await db.delete(paymentApplications).where(eq(paymentApplications.invoiceId, invoice.id))
     await db.delete(invoiceLineItems).where(eq(invoiceLineItems.invoiceId, invoice.id))
     await db.delete(invoices).where(eq(invoices.id, invoice.id))
     await db.delete(customers).where(eq(customers.id, taxableCustomer.id))
