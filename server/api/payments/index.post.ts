@@ -18,6 +18,7 @@ export default defineEventHandler(async (event) => {
       reference: body.reference,
       memo: body.memo,
       source: 'manual',
+      fileId: body.fileId,
       applications: body.applications,
     })
     return { payment: result.payment }

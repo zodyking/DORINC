@@ -90,7 +90,7 @@ export function matchCheckApplications(input: {
   }
 
   if (!unique.length || compareMoney(input.amount, '0') <= 0) {
-    return { applications: suggestOldestFirst(input.amount, input.invoices), confident: false }
+    return { applications: [], confident: false }
   }
 
   let remaining = input.amount
@@ -104,28 +104,7 @@ export function matchCheckApplications(input: {
   }
 
   const confident = applications.length > 0 && compareMoney(remaining, '0') === 0
-  return {
-    applications: confident ? applications : applications.length ? applications : suggestOldestFirst(input.amount, input.invoices),
-    confident,
-  }
-}
-
-export function suggestOldestFirst(amount: string, invoices: OpenInvoiceForMatch[]): CheckApplication[] {
-  const sorted = [...invoices].sort((a, b) => {
-    const left = a.dueDate || a.invoiceDate || ''
-    const right = b.dueDate || b.invoiceDate || ''
-    return left.localeCompare(right)
-  })
-  let remaining = amount
-  const applications: CheckApplication[] = []
-  for (const invoice of sorted) {
-    if (compareMoney(remaining, '0') <= 0) break
-    const slice = compareMoney(remaining, invoice.balanceDue) >= 0 ? invoice.balanceDue : remaining
-    if (compareMoney(slice, '0') <= 0) continue
-    applications.push({ invoiceId: invoice.id, amount: slice })
-    remaining = subtractMoney(remaining, slice)
-  }
-  return applications
+  return { applications, confident }
 }
 
 export function sumApplications(applications: Array<{ amount: string }>): string {

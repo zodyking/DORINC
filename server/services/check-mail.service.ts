@@ -16,7 +16,7 @@ import {
 import { getDecryptedApiKey, getAiProviderSettings, modelForFeature } from './ai-provider.service'
 import { openRouterChat } from './ai-openrouter.service'
 import { checkImageDataUrls } from './check-pdf'
-import { getFileWithData } from './files.service'
+import { getFileWithData, uploadFile } from './files.service'
 import { getPaymentSettings } from './payment-settings.service'
 import {
   findPaymentForMessage,
@@ -103,6 +103,73 @@ async function customersForCheck(db: Db, fromAddress: string, payer: string) {
     return emailCustomers[0]!
   }
   return null
+}
+
+export class CheckReadError extends Error {}
+
+/** Read a check photo or PDF and apply it only to invoices named on the check. */
+export async function readUploadedCheck(
+  db: Db,
+  actorId: string,
+  input: { bytes: Buffer, mimeType: string, filename: string, customerId?: string | null },
+) {
+  const mime = input.mimeType.toLowerCase()
+  if (!mime.startsWith('image/') && mime !== 'application/pdf') {
+    throw new CheckReadError('Upload a photo or PDF of the check')
+  }
+  const images = await checkImageDataUrls(input.mimeType, input.bytes)
+  if (!images.length) throw new CheckReadError('Could not read an image from that file')
+  const extracted = await readCheckFields(db, images)
+
+  let customerId = input.customerId ?? null
+  if (!customerId && extracted.payer) {
+    customerId = (await customersForCheck(db, '', extracted.payer))?.id ?? null
+  }
+
+  let fileId: string | null = null
+  if (customerId) {
+    const file = await uploadFile(db, {
+      ownerEntityType: 'customer',
+      ownerEntityId: customerId,
+      fileKind: 'attachment',
+      originalFilename: input.filename || 'check',
+      mimeType: input.mimeType,
+      data: input.bytes,
+    }, actorId)
+    fileId = file.id
+  }
+
+  const open = customerId ? await listOpenInvoicesForCustomer(db, customerId) : []
+  const matched = matchCheckApplications({
+    amount: extracted.amount || '0.00',
+    memo: extracted.memo,
+    invoices: open.map(invoice => ({
+      id: invoice.id,
+      number: invoice.invoiceNumberFormatted,
+      balanceDue: invoice.balanceDue ?? '0',
+      dueDate: invoice.dueDate,
+      invoiceDate: invoice.invoiceDate,
+    })),
+  })
+
+  return {
+    amount: extracted.amount,
+    checkDate: extracted.checkDate,
+    checkNumber: extracted.checkNumber,
+    payer: extracted.payer,
+    memo: extracted.memo,
+    customerId,
+    fileId,
+    applications: matched.applications.map((slice) => {
+      const invoice = open.find(item => item.id === slice.invoiceId)
+      return {
+        invoiceId: slice.invoiceId,
+        amount: slice.amount,
+        invoiceNumber: invoice?.invoiceNumberFormatted,
+      }
+    }),
+    confident: matched.confident,
+  }
 }
 
 export async function processCheckMessage(db: Db, messageId: string) {

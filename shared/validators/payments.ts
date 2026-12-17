@@ -15,6 +15,7 @@ export const recordPaymentSchema = z.object({
     invoiceId: uuidSchema,
     amount: money,
   })).min(1).max(100),
+  fileId: uuidSchema.nullish(),
 })
 
 export const confirmPaymentSchema = recordPaymentSchema.partial({

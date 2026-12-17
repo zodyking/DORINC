@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  allocatePaymentOldestFirst,
+  allocateToChosenInvoices,
   PAYMENT_METHODS,
   type PaymentMethod,
 } from '~/utils/invoice-payment-ui'
@@ -36,8 +36,14 @@ const reference = ref('')
 const memo = ref('')
 const allocations = reactive<Record<string, string>>({})
 const busy = ref(false)
+const reading = ref(false)
 const errorMessage = ref('')
+const checkNote = ref('')
 const prefilled = ref(false)
+const fileId = ref<string | null>(null)
+const checkFile = ref<File | null>(null)
+const checkPreview = ref('')
+const pendingCheckApplications = ref<Array<{ invoiceId: string, amount: string }> | null>(null)
 
 const { data: customersData } = useClientFetch<{ items: CustomerOption[] }>('/api/customers', {
   query: { pageSize: 200, sort: 'name-asc' },
@@ -57,37 +63,60 @@ const balanced = computed(() =>
   compareMoney(amount.value || '0', '0') > 0 && compareMoney(appliedTotal.value, amount.value || '0') === 0,
 )
 
-function fillOldest() {
-  const next = allocatePaymentOldestFirst(amount.value || '0', invoices.value)
-  for (const invoice of invoices.value) allocations[invoice.id] = next[invoice.id] ?? ''
-}
-
-function applySelection(ids: string[]) {
-  const chosen = invoices.value.filter(invoice => ids.includes(invoice.id))
-  if (!chosen.length) {
-    fillOldest()
-    return
-  }
-  const total = chosen.reduce((sum, invoice) => addMoney(sum, invoice.balanceDue), '0.00')
-  if (!amount.value) amount.value = total
-  for (const invoice of invoices.value) {
-    allocations[invoice.id] = ids.includes(invoice.id) ? invoice.balanceDue : ''
-  }
-  if (compareMoney(appliedTotal.value, amount.value || '0') !== 0) fillOldest()
-}
-
-watch(invoices, (rows) => {
-  if (!rows.length || prefilled.value) return
-  prefilled.value = true
+function queryInvoiceIds() {
   const fromList = typeof route.query.invoiceIds === 'string'
     ? route.query.invoiceIds.split(',').filter(Boolean)
     : []
   const single = typeof route.query.invoiceId === 'string' ? [route.query.invoiceId] : []
-  applySelection([...fromList, ...single])
+  return [...fromList, ...single]
+}
+
+function applyAmounts(next: Record<string, string>) {
+  for (const invoice of invoices.value) allocations[invoice.id] = next[invoice.id] ?? ''
+}
+
+/** Fill only the invoices the customer is paying, in the order they were named or selected. */
+function applyChosen(ids: string[], paymentAmount?: string) {
+  const ordered = ids
+    .map(id => invoices.value.find(invoice => invoice.id === id))
+    .filter((invoice): invoice is OpenInvoice => !!invoice)
+  if (!ordered.length) {
+    applyAmounts({})
+    return
+  }
+  const total = ordered.reduce((sum, invoice) => addMoney(sum, invoice.balanceDue), '0.00')
+  const paying = paymentAmount && compareMoney(paymentAmount, '0') > 0 ? paymentAmount : total
+  if (!paymentAmount) amount.value = total
+  applyAmounts(allocateToChosenInvoices(paying, ordered))
+}
+
+const holdCheckFile = ref(false)
+
+watch(invoices, (rows) => {
+  if (!rows.length) return
+  if (pendingCheckApplications.value) {
+    const named = pendingCheckApplications.value
+    pendingCheckApplications.value = null
+    prefilled.value = true
+    applyAmounts(Object.fromEntries(rows.map(invoice => [
+      invoice.id,
+      named.find(slice => slice.invoiceId === invoice.id)?.amount ?? '',
+    ])))
+    return
+  }
+  if (prefilled.value) return
+  prefilled.value = true
+  applyChosen(queryInvoiceIds(), amount.value || undefined)
 }, { immediate: true })
 
 watch(customerId, () => {
+  if (pendingCheckApplications.value) return
   prefilled.value = false
+  if (holdCheckFile.value) {
+    holdCheckFile.value = false
+    return
+  }
+  fileId.value = null
   for (const key of Object.keys(allocations)) allocations[key] = ''
 })
 
@@ -107,10 +136,81 @@ onMounted(() => {
   void resolveCustomerFromInvoice()
 })
 
+async function onCheckSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (checkPreview.value) URL.revokeObjectURL(checkPreview.value)
+  checkFile.value = file
+  checkPreview.value = file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+  await readCheck(file)
+}
+
+async function readCheck(file: File) {
+  reading.value = true
+  errorMessage.value = ''
+  checkNote.value = ''
+  const body = new FormData()
+  body.append('file', file)
+  if (customerId.value) body.append('customerId', customerId.value)
+  try {
+    const result = await $fetch<{
+      amount: string
+      checkDate: string
+      checkNumber: string
+      payer: string
+      memo: string
+      customerId: string | null
+      fileId: string | null
+      applications: Array<{ invoiceId: string, amount: string }>
+      confident: boolean
+    }>('/api/payments/read-check', { method: 'POST', body })
+    method.value = 'check'
+    if (result.amount) amount.value = result.amount
+    if (/^\d{4}-\d{2}-\d{2}$/.test(result.checkDate)) paidDate.value = result.checkDate
+    reference.value = result.checkNumber
+    memo.value = result.memo
+    fileId.value = result.fileId
+    if (result.applications.length) {
+      pendingCheckApplications.value = result.applications
+      checkNote.value = result.confident
+        ? 'Filled from the check, including the invoices named on it.'
+        : 'Filled from the check. The invoices named on it do not add up to the amount, so review the split.'
+    }
+    else {
+      checkNote.value = 'Filled the amount, date, and check number. The check did not name an invoice, so enter what this check pays.'
+    }
+    if (result.customerId && result.customerId !== customerId.value) {
+      if (!result.applications.length) holdCheckFile.value = true
+      customerId.value = result.customerId
+    }
+    else if (result.applications.length) {
+      applyAmounts(Object.fromEntries(invoices.value.map(invoice => [
+        invoice.id,
+        result.applications.find(slice => slice.invoiceId === invoice.id)?.amount ?? '',
+      ])))
+      pendingCheckApplications.value = null
+    }
+  }
+  catch (err) {
+    errorMessage.value = syncFetchErrorMessage(err, 'Could not read the check')
+  }
+  finally {
+    reading.value = false
+  }
+}
+
 async function submit() {
   errorMessage.value = ''
   if (!customerId.value) {
     errorMessage.value = 'Choose a customer'
+    return
+  }
+  if (method.value === 'check' && checkFile.value && !fileId.value) {
+    await readCheck(checkFile.value)
+  }
+  if (method.value === 'check' && !fileId.value) {
+    errorMessage.value = 'Add a photo or PDF of the check'
     return
   }
   if (!balanced.value) {
@@ -131,6 +231,7 @@ async function submit() {
         method: method.value,
         reference: reference.value || null,
         memo: memo.value || null,
+        fileId: fileId.value,
         applications,
       },
     })
@@ -174,7 +275,7 @@ async function payOnline() {
     <div class="pagehead">
       <div>
         <h2>Record payment</h2>
-        <p>One check or card can be split across this customer’s open invoices. Oldest due is filled first.</p>
+        <p>Apply the payment to the invoices the customer is paying. A check needs its image so the amount, date, number, and memo can be filled in.</p>
       </div>
       <div style="display:flex; gap:8px;">
         <NuxtLink to="/payments/checks" class="btn">Checks to review</NuxtLink>
@@ -209,6 +310,23 @@ async function payOnline() {
               <option v-for="item in PAYMENT_METHODS" :key="item.value" :value="item.value">{{ item.label }}</option>
             </select>
           </label>
+          <label v-if="method === 'check'" class="fld">
+            Check image
+            <input
+              type="file"
+              accept="image/*,application/pdf"
+              aria-label="Check image"
+              @change="onCheckSelected"
+            >
+            <span class="help">{{ reading ? 'Reading the check…' : 'A photo or PDF of the check is required.' }}</span>
+          </label>
+          <img
+            v-if="method === 'check' && checkPreview"
+            :src="checkPreview"
+            alt="Check"
+            style="max-width:100%; height:auto; border:1px solid #e2e8f0;"
+          >
+          <p v-if="checkNote" class="help">{{ checkNote }}</p>
           <label class="fld">
             Reference
             <input v-model="reference" type="text" maxlength="100" placeholder="Check number or card reference">
@@ -231,7 +349,6 @@ async function payOnline() {
             >
               Pay online
             </button>
-            <button type="button" class="btn" @click="fillOldest">Fill oldest due</button>
           </div>
         </div>
       </div>

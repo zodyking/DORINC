@@ -42,19 +42,17 @@ export function willMarkFullyPaid(balanceDue: string, paymentAmount: string): bo
   return compareMoney(paymentAmount, balanceDue) >= 0
 }
 
-/** Fill open invoices oldest-due first. Later invoices stay blank when the payment runs out. */
-export function allocatePaymentOldestFirst(
+/**
+ * Put the payment on the invoices the customer is paying, in the order given.
+ * Invoices that are not in the list are left alone. A short payment is partial on the last one.
+ */
+export function allocateToChosenInvoices(
   amount: string,
-  invoices: Array<{ id: string, balanceDue: string, dueDate?: string | null, invoiceDate?: string | null }>,
+  invoices: Array<{ id: string, balanceDue: string }>,
 ): Record<string, string> {
-  const sorted = [...invoices].sort((a, b) => {
-    const left = a.dueDate || a.invoiceDate || ''
-    const right = b.dueDate || b.invoiceDate || ''
-    return left.localeCompare(right)
-  })
   const out: Record<string, string> = {}
   let remaining = amount.trim() || '0'
-  for (const invoice of sorted) {
+  for (const invoice of invoices) {
     if (compareMoney(remaining, '0') <= 0) {
       out[invoice.id] = ''
       continue

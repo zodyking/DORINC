@@ -9,7 +9,7 @@ import {
 import { toPaymentSettingsView } from '../../server/services/payment-settings.service'
 import { verifyStripeSignature } from '../../server/services/stripe-checkout.service'
 import { createHmac } from 'node:crypto'
-import { allocatePaymentOldestFirst } from '../../app/utils/invoice-payment-ui'
+import { allocateToChosenInvoices } from '../../app/utils/invoice-payment-ui'
 
 describe('check email matching', () => {
   it('requires a check word and ignores unrelated mail', () => {
@@ -45,9 +45,24 @@ describe('check email matching', () => {
       memo: '762',
       invoices: [
         { id: 'a', number: 'INV-000762', balanceDue: '100.00' },
+        { id: 'b', number: 'INV-000200', balanceDue: '400.00', dueDate: '2026-01-01' },
       ],
     })
     expect(result.confident).toBe(false)
+    expect(result.applications).toEqual([{ invoiceId: 'a', amount: '100.00' }])
+  })
+
+  it('does not guess other invoices when the memo names none', () => {
+    const result = matchCheckApplications({
+      amount: '40.00',
+      memo: 'thank you',
+      invoices: [
+        { id: 'old', number: 'INV-000100', balanceDue: '25.00', dueDate: '2026-01-01' },
+        { id: 'new', number: 'INV-000200', balanceDue: '40.00', dueDate: '2026-06-01' },
+      ],
+    })
+    expect(result.confident).toBe(false)
+    expect(result.applications).toEqual([])
   })
 
   it('matches a payer by customer name and drops routing numbers', () => {
@@ -72,11 +87,14 @@ describe('check email matching', () => {
 })
 
 describe('payment allocation and online pay switch', () => {
-  it('fills the oldest due invoice first', () => {
-    expect(allocatePaymentOldestFirst('30.00', [
-      { id: 'new', balanceDue: '40.00', dueDate: '2026-06-01' },
-      { id: 'old', balanceDue: '25.00', dueDate: '2026-01-01' },
-    ])).toEqual({ old: '25.00', new: '5.00' })
+  it('fills only the invoices the customer is paying, in that order', () => {
+    expect(allocateToChosenInvoices('30.00', [
+      { id: 'named', balanceDue: '25.00' },
+      { id: 'also', balanceDue: '40.00' },
+    ])).toEqual({ named: '25.00', also: '5.00' })
+    expect(allocateToChosenInvoices('30.00', [
+      { id: 'only', balanceDue: '80.00' },
+    ])).toEqual({ only: '30.00' })
   })
 
   it('keeps online payments off until the switch and all three keys are present', () => {
