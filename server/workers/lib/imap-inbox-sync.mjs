@@ -196,6 +196,36 @@ function messageMatchesCustomerInboxFilter(companyInboxes, customerEmails, from,
   return messageMatchesCompanyInboxFilter(companyInboxes, from, to, cc)
 }
 
+const CHECK_KEYWORD = /\bcheques?\b|\bchecks?\b|payment enclosed/i
+
+function messageLooksLikeCheck(subject, text, attachments) {
+  if (!CHECK_KEYWORD.test(`${subject ?? ''}\n${text ?? ''}`)) return false
+  return (attachments ?? []).some((attachment) => {
+    const mime = String(attachment.contentType || '').toLowerCase()
+    return mime.startsWith('image/') || mime === 'application/pdf'
+  })
+}
+
+async function enqueueCheckExtract(pool, messageId, subject, text, attachments) {
+  if (!messageId || !messageLooksLikeCheck(subject, text, attachments)) return
+  await pool.query(
+    `INSERT INTO worker_jobs (job_type, payload, status, attempts, max_attempts, run_after)
+     SELECT 'check_extract', $1::jsonb, 'queued', 0, 3, now()
+     WHERE EXISTS (
+       SELECT 1 FROM app_settings
+       WHERE key = 'workspace.payment_settings'
+         AND coalesce(value->>'checkExtractionEnabled', 'false') = 'true'
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM worker_jobs
+       WHERE job_type = 'check_extract'
+         AND status IN ('queued', 'processing')
+         AND payload->>'messageId' = $2
+     )`,
+    [JSON.stringify({ messageId }), messageId],
+  )
+}
+
 function shouldIngestInboundEmail(companyInboxes, customerEmails, from, to, cc, filters) {
   if (!messageMatchesCompanyInboxFilter(companyInboxes, from, to, cc)) return false
   if (messageMatchesCustomerInboxFilter(companyInboxes, customerEmails, from, to, cc)) return true
@@ -431,7 +461,8 @@ async function ingestInboundEmail(pool, input, filters) {
   const smtp = await loadSmtpConfig(pool)
   const companyInboxes = buildCompanyInboxAddresses(filters, smtp)
   const customerEmails = await buildCustomerEmailAddresses(pool, filters.includeCustomerEmails)
-  const ingestInbound = shouldIngestInboundEmail(companyInboxes, customerEmails, from, input.to, input.cc ?? [], filters)
+  const ingestInbound = input.forceCheckIngest === true
+    || shouldIngestInboundEmail(companyInboxes, customerEmails, from, input.to, input.cc ?? [], filters)
 
   if (ingestInbound) {
     let conversationId = await resolveConversationIdFromThreadHeaders(pool, input.inReplyTo, input.references)
@@ -529,7 +560,8 @@ async function ingestInboundEmail(pool, input, filters) {
       }
     }
 
-    return { skipped: false, conversationId, isNewThread, attachmentCount }
+    await enqueueCheckExtract(pool, messageId, input.subject, body, input.attachments)
+    return { skipped: false, conversationId, isNewThread, attachmentCount, messageId }
   }
 
   if (!shouldIngestCompanyOutboundEmail(companyInboxes, from, input.to)) {
@@ -756,6 +788,69 @@ export async function runImapInboxSync(pool, opts = {}) {
         // Re-scan recent PrintMe mail:
         // - match confirmations for open awaiting jobs (may be below last_uid)
         // - delete confirmations that do not match any open order
+        if (opts.checkLookbackSince) {
+          const sinceDate = new Date(`${opts.checkLookbackSince}T00:00:00.000Z`)
+          let lookbackUids = []
+          try {
+            lookbackUids = await client.search({ since: sinceDate }, { uid: true })
+          }
+          catch (err) {
+            result.errors++
+            console.error('[imap-sync] check lookback search failed', err)
+          }
+          const uidList = Array.isArray(lookbackUids) ? lookbackUids : []
+          if (uidList.length) {
+            for await (const msg of client.fetch(uidList, {
+              uid: true,
+              source: true,
+              envelope: true,
+              internalDate: true,
+            })) {
+              try {
+                const parsed = await simpleParser(msg.source)
+                const subject = parsed.subject ?? msg.envelope?.subject ?? ''
+                const text = parsed.text ?? parsed.textAsHtml ?? ''
+                if (!messageLooksLikeCheck(subject, text, parsed.attachments)) continue
+                const from = parsed.from?.value?.[0]?.address ?? msg.envelope?.from?.[0]?.address ?? ''
+                const to = extractEmailAddresses(
+                  parsed.to?.value?.map(v => v.address ?? '') ?? msg.envelope?.to?.map(v => v.address ?? '') ?? [],
+                )
+                const cc = extractEmailAddresses(
+                  parsed.cc?.value?.map(v => v.address ?? '') ?? msg.envelope?.cc?.map(v => v.address ?? '') ?? [],
+                )
+                const internetMessageId = String(parsed.messageId ?? msg.envelope?.messageId ?? '').trim()
+                if (!internetMessageId) continue
+                const ingest = await ingestInboundEmail(pool, {
+                  from,
+                  to,
+                  cc,
+                  subject,
+                  text,
+                  html: typeof parsed.html === 'string' ? parsed.html : null,
+                  internetMessageId,
+                  inReplyTo: parsed.inReplyTo ?? null,
+                  references: Array.isArray(parsed.references)
+                    ? parsed.references.join(' ')
+                    : (parsed.references ?? null),
+                  receivedAt: msg.internalDate ?? parsed.date ?? new Date(),
+                  autoSubmitted: headerValue(parsed, 'auto-submitted'),
+                  precedence: headerValue(parsed, 'precedence'),
+                  attachments: parsed.attachments,
+                  forceCheckIngest: true,
+                }, filters)
+                if (!ingest.skipped) {
+                  result.ingested++
+                  result.attachments += ingest.attachmentCount ?? 0
+                }
+              }
+              catch (err) {
+                result.errors++
+                console.error('[imap-sync] check lookback ingest failed', err)
+              }
+            }
+          }
+        }
+
         const rescanned = await rescanRecentPrintMeReplies(pool, client)
         result.ingested += rescanned.matched
         result.deleted += rescanned.deleted

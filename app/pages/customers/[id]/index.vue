@@ -104,6 +104,7 @@ const billing = computed(() => data.value?.billing ?? {
 const recentInvoices = computed(() => data.value?.recentInvoices ?? [])
 const primary = computed(() => contacts.value.find(c => c.isPrimary) ?? contacts.value[0])
 const canCreateInvoice = computed(() => auth.can('invoices.create.all'))
+const canRecordPayment = computed(() => auth.can('invoices.record_payment.all'))
 const canReadInvoices = computed(() => auth.can('invoices.read.all'))
 const canUpdateCustomer = computed(() => auth.can('customers.update.all'))
 const taxExemptionDocument = computed(() => data.value?.taxExemptionDocument ?? null)
@@ -358,6 +359,13 @@ const CRED_STATUS_LABELS: Record<string, string> = { queued: 'Queued', sent: 'Se
           >
             Restore
           </button>
+          <NuxtLink
+            v-if="canRecordPayment"
+            :to="`/payments/record?customerId=${customer.id}`"
+            class="btn"
+          >
+            Record payment
+          </NuxtLink>
           <NuxtLink
             v-if="canCreateInvoice"
             :to="`/invoices/new?customerId=${customer.id}`"

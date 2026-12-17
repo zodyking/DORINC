@@ -89,6 +89,32 @@ function openVehicleCorrection() {
 function downloadPdf() {
   window.location.href = portalInvoicePdfUrl(id.value)
 }
+
+const { data: payConfig } = useClientFetch<{ onlinePaymentsReady: boolean }>('/api/portal/payments/config')
+const payBusy = ref(false)
+const payError = ref('')
+const canPayOnline = computed(() =>
+  payConfig.value?.onlinePaymentsReady === true
+  && invoice.value?.status === 'sent'
+  && Number.parseFloat(invoice.value.balanceDue) > 0,
+)
+
+async function payOnline() {
+  if (!invoice.value || payBusy.value) return
+  payBusy.value = true
+  payError.value = ''
+  try {
+    const res = await $fetch<{ url: string }>('/api/portal/payments/checkout', {
+      method: 'POST',
+      body: { invoiceIds: [invoice.value.id] },
+    })
+    window.location.href = res.url
+  }
+  catch {
+    payError.value = 'Online payment is not available right now'
+    payBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -116,10 +142,14 @@ function downloadPdf() {
         · issued {{ invoiceDateDisplay(invoice.invoiceDate) }}
       </template>
       <template #actions>
+        <button v-if="canPayOnline" type="button" class="btn primary" :disabled="payBusy" @click="payOnline">
+          {{ payBusy ? 'Opening…' : 'Pay online' }}
+        </button>
         <button type="button" class="btn" @click="downloadPdf">Download PDF</button>
       </template>
     </PortalPageHead>
 
+    <p v-if="payError" class="card" style="color:#dc2626; padding:12px;">{{ payError }}</p>
     <div class="inv-meta">
       <div class="inv-meta__item">
         <span class="inv-meta__label">Invoice date</span>

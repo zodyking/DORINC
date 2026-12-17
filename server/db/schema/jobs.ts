@@ -13,6 +13,8 @@ export const WORKER_JOB_TYPES = [
   'backup_verify',
   'pdf_render',
   'imap_sync',
+  'check_extract',
+  'check_lookback',
 ] as const
 export type WorkerJobType = (typeof WORKER_JOB_TYPES)[number]
 

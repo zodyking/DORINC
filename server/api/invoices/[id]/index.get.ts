@@ -2,6 +2,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import { useDb } from '../../../db/client'
 import { auditLogs } from '../../../db/schema/audit'
 import { getInvoiceDetail, InvoicesServiceError, recalculateInvoiceTotals } from '../../../services/invoices.service'
+import { listPaymentsForInvoice } from '../../../services/payments.service'
 import { getInvoicePdfStatus } from '../../../services/invoice-pdf.service'
 import { getInvoiceSendDeliveryStatus } from '../../../services/invoice-send.service'
 import { apiError } from '../../../utils/api-error'
@@ -57,7 +58,8 @@ export default defineEventHandler(async (event) => {
       pdf = null
     }
 
-    return { invoice: viewInvoice, history, sendDelivery, pdf }
+    const payments = await listPaymentsForInvoice(db, id)
+    return { invoice: viewInvoice, history, sendDelivery, pdf, payments }
   }
   catch (err) {
     if (err instanceof InvoicesServiceError && err.code === 'NOT_FOUND') {

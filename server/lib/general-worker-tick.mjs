@@ -10,6 +10,7 @@ import { processDeletionAiReviewJobs } from '../workers/handlers/deletion-ai-rev
 import { maybeEnqueueScheduledBackup, processBackupJobs } from '../workers/handlers/backups.mjs'
 import { maybeEnqueueRetentionPrune, processRetentionPruneJobs } from '../workers/handlers/retention.mjs'
 import { maybeRunImapInboxSync, processImapSyncJobs } from '../workers/handlers/imap-sync.mjs'
+import { processCheckMailJobs } from '../workers/handlers/check-mail.mjs'
 import { touchWorkerHeartbeat } from './worker-heartbeat.mjs'
 import { reclaimStaleWorkerJobs } from './reclaim-stale-jobs.mjs'
 
@@ -98,6 +99,11 @@ export async function runGeneralWorkerTick(pool, opts = {}) {
   const retention = await processRetentionPruneJobs(pool)
   if (retention.processed || retention.failed) {
     console.log(`${logPrefix} backup_retention_prune processed=${retention.processed} failed=${retention.failed}`)
+  }
+
+  const checks = await processCheckMailJobs(pool)
+  if (checks.processed || checks.failed) {
+    console.log(`${logPrefix} check_mail processed=${checks.processed} failed=${checks.failed}`)
   }
 
   const imapInline = await maybeRunImapInboxSync(pool)

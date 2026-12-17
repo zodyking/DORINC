@@ -30,6 +30,9 @@ export default defineEventHandler(async (event) => {
       paymentAmount: body.paymentAmount,
       amountPaid: body.amountPaid,
       paidAt: body.paidAt ? new Date(`${body.paidAt}T12:00:00`) : undefined,
+      method: body.method,
+      reference: body.reference,
+      notes: body.notes,
     })
 
     const paymentAmount = body.paymentAmount

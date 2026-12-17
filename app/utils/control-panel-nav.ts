@@ -3,6 +3,7 @@
 export type ControlPanelSectionId
   = | 'business'
     | 'invoice'
+    | 'payments'
     | 'printers'
     | 'catalog'
     | 'line-detection'
@@ -49,6 +50,12 @@ export const CONTROL_PANEL_GROUPS: ControlPanelGroupDef[] = [
         title: 'Invoices',
         icon: '🧾',
         subtitle: 'Payment terms, email-to-print, and approval thresholds',
+      },
+      {
+        id: 'payments',
+        title: 'Payments',
+        icon: '💳',
+        subtitle: 'Checks from email and online card payments',
       },
       {
         id: 'printers',

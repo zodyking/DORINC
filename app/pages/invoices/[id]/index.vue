@@ -25,6 +25,7 @@ import { logNumberDisplay } from '~/utils/service-logs-ui'
 import { phoneDisplay } from '~/utils/phone-ui'
 import { isMessageLinkRoute, messageLinkFetchQuery } from '~/utils/message-link-access'
 import { previewLineGrossAmount, previewLineTypeBreakdown } from '~/utils/invoice-creator-ui'
+import { paymentMethodLabel } from '~/utils/invoice-payment-ui'
 import { invoiceDetailSummaryRows } from '~/utils/invoice-editor-ui'
 import InvoicePriceStack from '~/components/invoices/InvoicePriceStack.vue'
 import { syncFetchErrorMessage } from '~/utils/fetch-blob-error'
@@ -131,6 +132,13 @@ const { data, refresh, error } = useFetch<{
     pendingJobId: string | null
     pendingJobStatus: string | null
   } | null
+  payments?: Array<{
+    id: string
+    paidAt: string
+    method: string
+    reference: string | null
+    amount: string
+  }>
 }>(() => (idValid.value && canLoadInvoice.value ? `/api/invoices/${id.value}` : null), {
   server: false,
   lazy: true,
@@ -155,6 +163,7 @@ watch([canLoadInvoice, id], () => {
 })
 
 const invoice = computed(() => data.value?.invoice)
+const recordedPayments = computed(() => data.value?.payments ?? [])
 const history = computed(() =>
   (data.value?.history ?? []).filter(row => !isEditingSessionNoise(row.action)),
 )
@@ -280,6 +289,28 @@ const showMarkUnpaid = computed(() => {
     && Number.parseFloat(invoice.value.amountPaid ?? '0') > 0
 })
 
+const { data: payConfig } = useClientFetch<{ onlinePaymentsReady: boolean }>('/api/payments/config')
+const onlinePayReady = computed(() => payConfig.value?.onlinePaymentsReady === true)
+const onlinePayBusy = ref(false)
+const onlinePayError = ref('')
+
+async function payOnline() {
+  if (!invoice.value || onlinePayBusy.value) return
+  onlinePayBusy.value = true
+  onlinePayError.value = ''
+  try {
+    const res = await $fetch<{ url: string }>('/api/payments/checkout', {
+      method: 'POST',
+      body: { invoiceIds: [invoice.value.id] },
+    })
+    window.location.href = res.url
+  }
+  catch (err: unknown) {
+    onlinePayError.value = syncFetchErrorMessage(err, 'Could not start online payment')
+    onlinePayBusy.value = false
+  }
+}
+
 const markUnpaidBusy = ref(false)
 const markUnpaidError = ref('')
 const printOpen = ref(false)
@@ -362,7 +393,7 @@ async function printViaStaples() {
 
 async function markUnpaid() {
   if (!invoice.value || markUnpaidBusy.value) return
-  if (!confirm(`Mark ${invoice.value.invoiceNumberFormatted} as unpaid? This clears recorded payments.`)) {
+  if (!confirm(`Void the payments on ${invoice.value.invoiceNumberFormatted}? A payment that also covers other invoices is voided on those invoices too.`)) {
     return
   }
   markUnpaidBusy.value = true
@@ -521,11 +552,20 @@ const summaryRows = computed(() => {
         </button>
         <NuxtLink
           v-if="canRecordPayment && showRecordPayment"
-          :to="`/invoices/${id}/payment`"
+          :to="`/payments/record?invoiceId=${id}&customerId=${invoice.customerId ?? ''}`"
           class="btn primary"
         >
           Record payment
         </NuxtLink>
+        <button
+          v-if="showRecordPayment && onlinePayReady"
+          type="button"
+          class="btn"
+          :disabled="onlinePayBusy"
+          @click="payOnline"
+        >
+          {{ onlinePayBusy ? 'Opening…' : 'Pay online' }}
+        </button>
         <button
           v-if="showMarkUnpaid"
           type="button"
@@ -533,7 +573,7 @@ const summaryRows = computed(() => {
           :disabled="markUnpaidBusy"
           @click="markUnpaid"
         >
-          {{ markUnpaidBusy ? 'Updating…' : 'Mark unpaid' }}
+          {{ markUnpaidBusy ? 'Updating…' : 'Void payments' }}
         </button>
         <button
           v-if="canGeneratePdf"
@@ -562,6 +602,7 @@ const summaryRows = computed(() => {
       </template>
     </StaffPageHead>
 
+    <p v-if="onlinePayError" class="help" style="color:#dc2626; margin:0 0 12px;">{{ onlinePayError }}</p>
     <p v-if="staplesPrintError" class="help" style="color:#dc2626; margin:0 0 12px;">{{ staplesPrintError }}</p>
     <p v-else-if="staplesPrintOk" class="help" style="color:#15803d; margin:0 0 12px;">{{ staplesPrintOk }}</p>
 
@@ -734,7 +775,7 @@ const summaryRows = computed(() => {
           </div>
         </div>
 
-        <div v-if="Number.parseFloat(invoice.amountPaid) > 0" class="card">
+        <div v-if="recordedPayments.length || Number.parseFloat(invoice.amountPaid) > 0" class="card">
           <div class="chead"><h3>Payments</h3></div>
           <div class="tscroll">
             <table class="tbl">
@@ -742,7 +783,13 @@ const summaryRows = computed(() => {
                 <tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr>
               </thead>
               <tbody>
-                <tr>
+                <tr v-for="payment in recordedPayments" :key="payment.id">
+                  <td>{{ invoiceDateDisplay(payment.paidAt) }}</td>
+                  <td>{{ paymentMethodLabel(payment.method) }}</td>
+                  <td class="mono">{{ payment.reference || '—' }}</td>
+                  <td class="num">{{ moneyDisplay(payment.amount) }}</td>
+                </tr>
+                <tr v-if="!recordedPayments.length">
                   <td>{{ invoiceDateDisplay(invoice.invoiceDate) }}</td>
                   <td>Recorded</td>
                   <td class="mono">—</td>

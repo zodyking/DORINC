@@ -1,6 +1,6 @@
 // Record payment form helpers (mockup: PAGE: RECORD PAYMENT / P1-25).
 
-import { compareMoney } from '#shared/money'
+import { compareMoney, subtractMoney } from '#shared/money'
 
 export const PAYMENT_METHODS = [
   { value: 'ach', label: 'ACH' },
@@ -40,4 +40,26 @@ export function projectedBalanceAfterPayment(balanceDue: string, paymentAmount: 
 
 export function willMarkFullyPaid(balanceDue: string, paymentAmount: string): boolean {
   return compareMoney(paymentAmount, balanceDue) >= 0
+}
+
+/**
+ * Put the payment on the invoices the customer is paying, in the order given.
+ * Invoices that are not in the list are left alone. A short payment is partial on the last one.
+ */
+export function allocateToChosenInvoices(
+  amount: string,
+  invoices: Array<{ id: string, balanceDue: string }>,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  let remaining = amount.trim() || '0'
+  for (const invoice of invoices) {
+    if (compareMoney(remaining, '0') <= 0) {
+      out[invoice.id] = ''
+      continue
+    }
+    const slice = compareMoney(remaining, invoice.balanceDue) >= 0 ? invoice.balanceDue : remaining
+    out[invoice.id] = compareMoney(slice, '0') > 0 ? slice : ''
+    remaining = subtractMoney(remaining, slice)
+  }
+  return out
 }

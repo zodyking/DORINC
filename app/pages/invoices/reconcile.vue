@@ -150,6 +150,29 @@ async function runAction(action: 'paid' | 'unpaid') {
   const ids = [...selected.value]
   if (!ids.length || busy.value) return
 
+  if (action === 'paid') {
+    const chosen = items.value.filter(row => selected.value.has(row.id) && canMarkPaid(row))
+    const customerIds = [...new Set(chosen.map(row => row.customerId).filter(Boolean))]
+    const customerFromFilter = fCustomer.value !== 'all' ? fCustomer.value : ''
+    if (customerIds.length > 1) {
+      actionError.value = 'Select open invoices for one customer'
+      return
+    }
+    const customerId = customerIds[0] || customerFromFilter
+    if (!customerId) {
+      actionError.value = 'Select open invoices for one customer'
+      return
+    }
+    await navigateTo({
+      path: '/payments/record',
+      query: {
+        customerId,
+        invoiceIds: ids.join(','),
+      },
+    })
+    return
+  }
+
   const eligible = items.value.filter((row) => {
     if (!selected.value.has(row.id)) return false
     return action === 'paid' ? canMarkPaid(row) : canMarkUnpaid(row)
@@ -279,7 +302,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)
           :disabled="busy || !selectedCount"
           @click="runAction('paid')"
         >
-          {{ busy ? 'Updating…' : 'Mark paid' }}
+          {{ busy ? 'Updating…' : 'Record payment' }}
         </button>
         <button
           type="button"
@@ -287,7 +310,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)
           :disabled="busy || !selectedCount"
           @click="runAction('unpaid')"
         >
-          Mark unpaid
+          Void payments
         </button>
       </div>
     </div>

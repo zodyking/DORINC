@@ -12,7 +12,7 @@ import { customers } from '../db/schema/customers'
 import { vehicles } from '../db/schema/vehicles'
 import { getCatalogItem } from './catalog.service'
 import { getCustomer } from './customers.service'
-import { addMoney, compareMoney, isZeroMoney, subtractMoney } from '../../shared/money'
+import { compareMoney, subtractMoney } from '../../shared/money'
 import type { LineItemType } from '#shared/line-item-types'
 import { normalizeLineType } from '#shared/line-item-types'
 import { parseServiceLogDraftLineSeeds } from '../../shared/service-log-invoice-lines'
@@ -1316,80 +1316,56 @@ export async function markInvoicePaid(
     paymentAmount?: string
     amountPaid?: string
     paidAt?: Date
+    method?: 'ach' | 'check' | 'cash' | 'credit_card' | 'wire'
+    reference?: string | null
+    notes?: string | null
+    source?: 'manual' | 'email' | 'online'
+    externalId?: string | null
   } = {},
 ) {
-  return db.transaction(async (tx) => {
-    const [before] = await tx.select().from(invoices).where(eq(invoices.id, id)).for('update').limit(1)
-    if (!before) throw new InvoicesServiceError('NOT_FOUND')
+  const [before] = await db.select().from(invoices).where(eq(invoices.id, id)).limit(1)
+  if (!before) throw new InvoicesServiceError('NOT_FOUND')
+  if (before.status !== 'sent') throw new InvoicesServiceError('INVALID_TRANSITION')
 
-    if (before.status !== 'sent') {
-      throw new InvoicesServiceError('INVALID_TRANSITION')
-    }
+  const balanceDue = before.balanceDue ?? '0'
+  let paymentAmount: string
+  if (opts.paymentAmount) paymentAmount = opts.paymentAmount
+  else if (opts.amountPaid) paymentAmount = subtractMoney(opts.amountPaid, before.amountPaid ?? '0')
+  else paymentAmount = balanceDue
 
-    const balanceDue = before.balanceDue ?? '0'
-    let paymentAmount: string
-    if (opts.paymentAmount) {
-      paymentAmount = opts.paymentAmount
-    }
-    else if (opts.amountPaid) {
-      paymentAmount = subtractMoney(opts.amountPaid, before.amountPaid ?? '0')
-    }
-    else {
-      paymentAmount = balanceDue
-    }
-
-    if (compareMoney(paymentAmount, '0') <= 0) {
-      throw new InvoicesServiceError('INVALID_PAYMENT')
-    }
-    if (compareMoney(paymentAmount, balanceDue) > 0) {
-      throw new InvoicesServiceError('OVERPAYMENT')
-    }
-
-    const newAmountPaid = addMoney(before.amountPaid ?? '0', paymentAmount)
-    const lines = await listInvoiceLineItems(tx, id)
-    const totals = calculateInvoiceTotals({
-      lines: lines.map(line => ({
-        quantity: line.quantity,
-        unitPrice: line.unitPrice,
-        taxable: line.taxable,
-        discountAmount: line.discountAmount,
-        discountPercent: line.discountPercent,
-      })),
-      taxExempt: before.taxExempt,
-      taxRate: before.taxRate ?? '0',
-      discountAmount: before.discountAmount ?? '0',
-      discountPercent: before.discountPercent,
-      amountPaid: newAmountPaid,
-    })
-
-    const changes: Record<string, unknown> = {
-      amountPaid: newAmountPaid,
-      balanceDue: totals.balanceDue,
-      updatedBy: actorId,
-      updatedAt: new Date(),
-    }
-
-    if (isZeroMoney(totals.balanceDue) || compareMoney(totals.balanceDue, '0') <= 0) {
-      changes.status = 'paid'
-      changes.paidAt = opts.paidAt ?? new Date()
-    }
-
-    const [updated] = await tx.update(invoices).set(changes).where(eq(invoices.id, id)).returning()
-    return { invoice: updated!, before }
+  const { recordPayment } = await import('./payments.service')
+  const recorded = await recordPayment(db, actorId, {
+    customerId: before.customerId,
+    amount: paymentAmount,
+    paidAt: opts.paidAt,
+    method: opts.method,
+    reference: opts.reference,
+    memo: opts.notes,
+    source: opts.source ?? 'manual',
+    externalId: opts.externalId,
+    applications: [{ invoiceId: id, amount: paymentAmount }],
   })
+  return { invoice: recorded.invoice, before: recorded.before, payment: recorded.payment }
 }
 
-/** Clear recorded payments and return a paid/partially-paid invoice to sent. */
+/** Void ledger payments on this invoice, then clear any leftover amount recorded before the ledger existed. */
 export async function markInvoiceUnpaid(
   db: Db,
   id: string,
   actorId: string,
 ) {
+  const { voidPaymentsOnInvoice } = await import('./payments.service')
+  const voided = await voidPaymentsOnInvoice(db, id, actorId)
+
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(invoices).where(eq(invoices.id, id)).for('update').limit(1)
     if (!before) throw new InvoicesServiceError('NOT_FOUND')
 
     const hasPayment = compareMoney(before.amountPaid ?? '0', '0') > 0
+    if (!hasPayment && before.status === 'sent') {
+      if (voided > 0) return { invoice: before, before }
+      throw new InvoicesServiceError('INVALID_TRANSITION')
+    }
     const canUnpay = before.status === 'paid' || (before.status === 'sent' && hasPayment)
     if (!canUnpay) {
       throw new InvoicesServiceError('INVALID_TRANSITION')
@@ -1517,6 +1493,27 @@ export async function bulkReconcileInvoices(
     }
     catch (err) {
       const code = err instanceof InvoicesServiceError ? err.code : 'FAILED'
+      if (code === 'INVALID_TRANSITION' && input.action === 'unpaid') {
+        const [current] = await db.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1)
+        if (current && current.status === 'sent' && compareMoney(current.amountPaid ?? '0', '0') <= 0) {
+          results.push({
+            invoiceId,
+            ok: true,
+            invoiceNumber: current.invoiceNumber,
+            customerId: current.customerId,
+            status: current.status,
+          })
+          succeeded.push({
+            invoiceId: current.id,
+            invoiceNumber: current.invoiceNumber,
+            customerId: current.customerId,
+            customerSnapshot: current.customerSnapshot,
+            status: current.status,
+            action: 'unpaid',
+          })
+          continue
+        }
+      }
       let error = 'Could not update invoice'
       if (code === 'NOT_FOUND') error = 'Invoice not found'
       else if (code === 'INVALID_TRANSITION') {
