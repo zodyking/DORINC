@@ -1,22 +1,25 @@
 <script setup lang="ts">
 import {
+  asMoney,
   PAYMENT_METHODS,
   paymentMethodLabel,
   paymentReferenceLabel,
   type PaymentMethod,
 } from '~/utils/invoice-payment-ui'
-import { invoiceDateDisplay, moneyDisplay } from '~/utils/invoices-ui'
+import { invoiceDateDisplay, invoiceStatusPill, moneyDisplay, type InvoiceStatus } from '~/utils/invoices-ui'
 import { addMoney, compareMoney, subtractMoney } from '#shared/money'
 import { syncFetchErrorMessage } from '~/utils/fetch-blob-error'
 
 definePageMeta({ layout: 'staff', permission: 'invoices.record_payment.all' })
 
-interface OpenInvoice {
+interface CustomerInvoice {
   id: string
   invoiceNumberFormatted: string
   invoiceDate: string
   dueDate: string | null
+  total: string
   balanceDue: string
+  status: string
   customerId: string | null
 }
 
@@ -84,22 +87,40 @@ const { data: customersData, pending: customersPending, error: customersError } 
   { query: computed(() => (customerSearchSent.value ? { q: customerSearchSent.value } : {})) },
 )
 const { data: payConfig } = useClientFetch<{ onlinePaymentsReady: boolean }>('/api/payments/config')
-const { data: openData, pending: openPending } = useClientFetch<{ items: OpenInvoice[] }>(
+const { data: openData, pending: openPending } = useClientFetch<{ items: CustomerInvoice[] }>(
   () => (customerId.value ? '/api/payments/open-invoices' : null),
   { query: computed(() => ({ customerId: customerId.value })) },
 )
 
 const customers = computed(() => customersData.value?.items ?? [])
-const invoices = computed(() => openData.value?.items ?? [])
+const invoices = computed(() => {
+  const rows = [...(openData.value?.items ?? [])]
+  rows.sort((a, b) => {
+    const openA = canApply(a) ? 0 : 1
+    const openB = canApply(b) ? 0 : 1
+    if (openA !== openB) return openA - openB
+    return (b.invoiceDate || '').localeCompare(a.invoiceDate || '')
+  })
+  return rows
+})
+const paymentAmount = computed(() => asMoney(amount.value))
 const appliedTotal = computed(() =>
-  invoices.value.reduce((sum, invoice) => addMoney(sum, allocations[invoice.id] || '0'), '0.00'),
+  invoices.value.reduce((sum, invoice) => addMoney(sum, asMoney(allocations[invoice.id] || '0')), '0.00'),
 )
 const balanced = computed(() =>
-  compareMoney(amount.value || '0', '0') > 0 && compareMoney(appliedTotal.value, amount.value || '0') === 0,
+  compareMoney(paymentAmount.value, '0.00') > 0 && compareMoney(appliedTotal.value, paymentAmount.value) === 0,
 )
 const methods = computed(() =>
   METHOD_ORDER.map(value => PAYMENT_METHODS.find(item => item.value === value)!),
 )
+
+function canApply(invoice: CustomerInvoice) {
+  return invoice.status === 'sent' && compareMoney(asMoney(invoice.balanceDue), '0.00') > 0
+}
+
+function statusFor(invoice: CustomerInvoice) {
+  return invoiceStatusPill(invoice.status as InvoiceStatus, invoice.dueDate, invoice.balanceDue)
+}
 
 function applyNamed(applications: Array<{ invoiceId: string, amount: string }>) {
   for (const invoice of invoices.value) {
@@ -121,7 +142,7 @@ watch(invoices, (rows) => {
   presetApplied.value = true
   const chosen = ids
     .map(id => rows.find(invoice => invoice.id === id))
-    .filter((invoice): invoice is OpenInvoice => !!invoice)
+    .filter((invoice): invoice is CustomerInvoice => !!invoice)
   if (!amount.value) {
     amount.value = chosen.reduce((sum, invoice) => addMoney(sum, invoice.balanceDue), '0.00')
     for (const invoice of rows) {
@@ -129,7 +150,7 @@ watch(invoices, (rows) => {
     }
     return
   }
-  let remaining = amount.value
+  let remaining = asMoney(amount.value)
   for (const invoice of rows) {
     if (!ids.includes(invoice.id) || compareMoney(remaining, '0') <= 0) {
       allocations[invoice.id] = ''
@@ -194,7 +215,7 @@ function paymentReference() {
 }
 
 function detailsError() {
-  if (compareMoney(amount.value || '0', '0') <= 0) return 'Enter the amount'
+  if (compareMoney(paymentAmount.value, '0.00') <= 0) return 'Enter the amount'
   if (!paidDate.value) return 'Enter the date'
   if (method.value === 'check' && !checkNumber.value.trim()) return 'Enter the check number'
   if (method.value === 'check' && !fileId.value) return 'Add a photo or PDF of the check'
@@ -282,30 +303,35 @@ function goToPayment() {
 }
 
 async function goToInvoices() {
-  if (method.value === 'check' && checkFile.value && !fileId.value) await readCheck(checkFile.value)
-  const problem = detailsError()
-  if (problem) {
-    errorMessage.value = problem
-    return
+  try {
+    if (method.value === 'check' && checkFile.value && !fileId.value) await readCheck(checkFile.value)
+    const problem = detailsError()
+    if (problem) {
+      errorMessage.value = problem
+      return
+    }
+    errorMessage.value = ''
+    step.value = 3
   }
-  errorMessage.value = ''
-  step.value = 3
+  catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Could not continue'
+  }
 }
 
 function remainingExcept(invoiceId: string) {
   const others = invoices.value.reduce(
-    (sum, invoice) => (invoice.id === invoiceId ? sum : addMoney(sum, allocations[invoice.id] || '0')),
+    (sum, invoice) => (invoice.id === invoiceId ? sum : addMoney(sum, asMoney(allocations[invoice.id] || '0'))),
     '0.00',
   )
-  const left = subtractMoney(amount.value || '0', others)
-  return compareMoney(left, '0') < 0 ? '0.00' : left
+  const left = subtractMoney(paymentAmount.value, others)
+  return compareMoney(left, '0.00') < 0 ? '0.00' : left
 }
 
-function invoiceChecked(invoice: OpenInvoice) {
-  return compareMoney(allocations[invoice.id] || '0', '0') > 0
+function invoiceChecked(invoice: CustomerInvoice) {
+  return compareMoney(asMoney(allocations[invoice.id] || '0'), '0.00') > 0
 }
 
-function toggleInvoice(invoice: OpenInvoice, checked: boolean) {
+function toggleInvoice(invoice: CustomerInvoice, checked: boolean) {
   if (!checked) {
     allocations[invoice.id] = ''
     return
@@ -322,15 +348,15 @@ async function submit() {
     return
   }
   const applications = invoices.value
-    .filter(invoice => compareMoney(allocations[invoice.id] || '0', '0') > 0)
-    .map(invoice => ({ invoiceId: invoice.id, amount: allocations[invoice.id]! }))
+    .filter(invoice => compareMoney(asMoney(allocations[invoice.id] || '0'), '0.00') > 0)
+    .map(invoice => ({ invoiceId: invoice.id, amount: asMoney(allocations[invoice.id]) }))
   busy.value = true
   try {
     await $fetch('/api/payments', {
       method: 'POST',
       body: {
         customerId: customerId.value,
-        amount: amount.value,
+        amount: paymentAmount.value,
         paidAt: paidDate.value,
         method: method.value,
         reference: paymentReference(),
@@ -355,7 +381,7 @@ async function submit() {
 
 async function payOnline() {
   const ids = invoices.value
-    .filter(invoice => compareMoney(allocations[invoice.id] || '0', '0') > 0)
+    .filter(invoice => compareMoney(asMoney(allocations[invoice.id] || '0'), '0.00') > 0)
     .map(invoice => invoice.id)
   if (!ids.length) {
     errorMessage.value = 'Choose at least one invoice'
@@ -381,18 +407,20 @@ async function payOnline() {
   <section class="page active">
     <div class="pagehead">
       <h2>Record payment</h2>
-      <p>Choose who paid, enter that payment, then apply it to the invoices it covers.</p>
+      <p>Their invoices stay on screen, with status and balance, while you record the payment.</p>
     </div>
 
     <ol class="pay-steps" aria-label="Steps">
       <li :class="{ on: step === 1, done: step > 1 }">1. Customer</li>
       <li :class="{ on: step === 2, done: step > 2 }">2. Payment</li>
-      <li :class="{ on: step === 3 }">3. Invoices</li>
+      <li :class="{ on: step === 3 }">3. Review</li>
     </ol>
 
     <p v-if="booting" class="empty">Opening this customer…</p>
 
-    <div v-else-if="step === 1" class="card">
+    <div v-else class="pay-layout">
+      <div class="pay-main">
+    <div v-if="step === 1" class="card">
       <div class="chead"><h3>Who paid</h3></div>
       <div class="cbody">
         <label class="fld">
@@ -443,7 +471,7 @@ async function payOnline() {
         </div>
         <label class="fld">
           Amount
-          <input v-model="amount" type="number" step="0.01" min="0" inputmode="decimal">
+          <input v-model="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">
         </label>
         <label class="fld">
           Date
@@ -506,65 +534,18 @@ async function payOnline() {
     </div>
 
     <div v-else class="card">
-      <div class="chead">
-        <h3>Invoices this payment covers</h3>
-        <span class="right help">Applied {{ moneyDisplay(appliedTotal) }} of {{ moneyDisplay(amount || '0') }}</span>
-      </div>
+      <div class="chead"><h3>Review</h3></div>
       <div class="cbody">
         <p class="help" style="margin-top:0;">
           {{ chosenCustomer?.displayName }} · {{ paymentMethodLabel(method) }} ·
           {{ paymentReferenceLabel(method, paymentReference(), method === 'credit_card' ? { approvalCode } : null) }}
+          · {{ moneyDisplay(paymentAmount) }}
           <span v-if="memo.trim()"> · {{ memo.trim() }}</span>
         </p>
-      </div>
-      <div class="tscroll">
-        <p v-if="openPending" class="empty">Loading invoices…</p>
-        <table v-else class="tbl">
-          <thead>
-            <tr>
-              <th>Pay</th>
-              <th>Invoice</th>
-              <th>Due</th>
-              <th class="num">Balance</th>
-              <th class="num">Apply</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="invoice in invoices" :key="invoice.id">
-              <td>
-                <label class="pay-check-hit">
-                  <input
-                    type="checkbox"
-                    :checked="invoiceChecked(invoice)"
-                    :aria-label="`Pay ${invoice.invoiceNumberFormatted}`"
-                    @change="toggleInvoice(invoice, ($event.target as HTMLInputElement).checked)"
-                  >
-                </label>
-              </td>
-              <td>
-                <NuxtLink :to="`/invoices/${invoice.id}`">{{ invoice.invoiceNumberFormatted }}</NuxtLink>
-              </td>
-              <td>{{ invoiceDateDisplay(invoice.dueDate || invoice.invoiceDate) }}</td>
-              <td class="num">{{ moneyDisplay(invoice.balanceDue) }}</td>
-              <td class="num">
-                <input
-                  v-model="allocations[invoice.id]"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  :max="invoice.balanceDue"
-                  :aria-label="`Amount for ${invoice.invoiceNumberFormatted}`"
-                  style="width:7rem;"
-                >
-              </td>
-            </tr>
-            <tr v-if="!invoices.length">
-              <td colspan="5" class="empty">No open invoices for this customer.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="cbody">
+        <p class="help">
+          Applied {{ moneyDisplay(appliedTotal) }} of {{ moneyDisplay(paymentAmount) }}.
+          Enter the amount on each open invoice in the list.
+        </p>
         <p v-if="errorMessage" class="help" style="color:#dc2626;">{{ errorMessage }}</p>
         <div class="pay-actions">
           <button type="button" class="btn" @click="step = 2">Back</button>
@@ -583,10 +564,108 @@ async function payOnline() {
         </div>
       </div>
     </div>
+      </div>
+
+      <aside class="card pay-invoices">
+        <div class="chead">
+          <h3>{{ chosenCustomer ? `${chosenCustomer.displayName} invoices` : 'Invoices' }}</h3>
+          <span v-if="customerId" class="right help">{{ moneyDisplay(appliedTotal) }} of {{ moneyDisplay(paymentAmount) }}</span>
+        </div>
+        <p v-if="!customerId" class="empty">Choose a customer to see their invoices.</p>
+        <p v-else-if="openPending" class="empty">Loading invoices…</p>
+        <div v-else class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Invoice</th>
+                <th>Status</th>
+                <th class="num">Balance</th>
+                <th class="num">This payment</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="invoice in invoices" :key="invoice.id">
+                <td>
+                  <NuxtLink :to="`/invoices/${invoice.id}`">{{ invoice.invoiceNumberFormatted }}</NuxtLink>
+                  <span class="sub">{{ invoiceDateDisplay(invoice.invoiceDate) }}</span>
+                </td>
+                <td><span :class="statusFor(invoice).cls">{{ statusFor(invoice).label }}</span></td>
+                <td class="num">{{ moneyDisplay(invoice.balanceDue) }}</td>
+                <td class="num">
+                  <template v-if="canApply(invoice)">
+                    <label class="pay-apply">
+                      <input
+                        type="checkbox"
+                        :checked="invoiceChecked(invoice)"
+                        :aria-label="`Include ${invoice.invoiceNumberFormatted}`"
+                        @change="toggleInvoice(invoice, ($event.target as HTMLInputElement).checked)"
+                      >
+                      <input
+                        v-model="allocations[invoice.id]"
+                        type="text"
+                        inputmode="decimal"
+                        :aria-label="`Amount for ${invoice.invoiceNumberFormatted}`"
+                        placeholder="0.00"
+                      >
+                    </label>
+                  </template>
+                  <span v-else class="help">—</span>
+                </td>
+              </tr>
+              <tr v-if="!invoices.length">
+                <td colspan="4" class="empty">No invoices for this customer.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
   </section>
 </template>
 
 <style scoped>
+.pay-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.pay-main,
+.pay-invoices {
+  min-width: 0;
+}
+.pay-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 44px;
+}
+.pay-apply input[type='text'] {
+  width: 6.5rem;
+  min-height: 40px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 16px;
+  text-align: right;
+  background: #fff;
+  color: #0f172a;
+}
+.pay-apply input[type='text']:focus-visible,
+.pay-apply input[type='checkbox']:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+@media (max-width: 860px) {
+  .pay-layout {
+    grid-template-columns: 1fr;
+  }
+  .pay-invoices {
+    order: -1;
+  }
+}
 .pay-steps {
   display: flex;
   flex-wrap: wrap;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canRecordPaymentOnInvoice,
+  asMoney,
   paymentMethodLabel,
   paymentReferenceLabel,
   validatePaymentAmount,
@@ -30,6 +31,12 @@ describe('invoice-payment-ui helpers (P1-25)', () => {
   it('labels payment methods like the mockup', () => {
     expect(paymentMethodLabel('ach')).toBe('ACH')
     expect(paymentMethodLabel('credit_card')).toBe('Credit card')
+  })
+
+  it('accepts the number an amount field returns', () => {
+    expect(asMoney(10)).toBe('10.00')
+    expect(asMoney('10')).toBe('10.00')
+    expect(asMoney('')).toBe('0.00')
   })
 
   it('shows each payment method’s own number', () => {

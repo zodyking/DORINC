@@ -1,6 +1,6 @@
 // Record payment form helpers (mockup: PAGE: RECORD PAYMENT / P1-25).
 
-import { compareMoney, subtractMoney } from '#shared/money'
+import { compareMoney, formatMoney, parseMoney, subtractMoney } from '#shared/money'
 
 export const PAYMENT_METHODS = [
   { value: 'ach', label: 'ACH' },
@@ -11,6 +11,18 @@ export const PAYMENT_METHODS = [
 ] as const
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]['value']
+
+/** Number inputs hand back a number. Money math needs a decimal string. */
+export function asMoney(value: unknown): string {
+  const text = String(value ?? '').trim()
+  if (!text) return '0.00'
+  try {
+    return formatMoney(parseMoney(text))
+  }
+  catch {
+    return '0.00'
+  }
+}
 
 export function paymentMethodLabel(method: PaymentMethod | string): string {
   return PAYMENT_METHODS.find(m => m.value === method)?.label ?? method
