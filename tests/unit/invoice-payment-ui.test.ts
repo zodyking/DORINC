@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canRecordPaymentOnInvoice,
   paymentMethodLabel,
+  paymentReferenceLabel,
   validatePaymentAmount,
   willMarkFullyPaid,
 } from '../../app/utils/invoice-payment-ui'
@@ -29,5 +30,12 @@ describe('invoice-payment-ui helpers (P1-25)', () => {
   it('labels payment methods like the mockup', () => {
     expect(paymentMethodLabel('ach')).toBe('ACH')
     expect(paymentMethodLabel('credit_card')).toBe('Credit card')
+  })
+
+  it('shows each payment method’s own number', () => {
+    expect(paymentReferenceLabel('check', '1042')).toBe('Check #1042')
+    expect(paymentReferenceLabel('credit_card', '4242', { approvalCode: 'A12' })).toBe('Card •••• 4242 · Approval A12')
+    expect(paymentReferenceLabel('ach', '9981')).toBe('Confirmation 9981')
+    expect(paymentReferenceLabel('cash', null)).toBe('Cash')
   })
 })

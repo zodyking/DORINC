@@ -36,8 +36,34 @@ watch(() => data.value?.settings, (settings) => {
 }, { immediate: true })
 
 const busy = ref(false)
+const scanning = ref(false)
 const message = ref('')
 const error = ref('')
+
+async function scanMail() {
+  if (!form.checkLookbackDate) {
+    error.value = 'Choose a look-back date'
+    return
+  }
+  scanning.value = true
+  message.value = ''
+  error.value = ''
+  try {
+    const res = await $fetch<{ recorded: number }>('/api/payments/checks/scan', {
+      method: 'POST',
+      body: { since: form.checkLookbackDate },
+    })
+    message.value = res.recorded
+      ? `Recorded ${res.recorded} check${res.recorded === 1 ? '' : 's'} on the invoices they named.`
+      : 'No matching checks were recorded.'
+  }
+  catch (err) {
+    error.value = syncFetchErrorMessage(err, 'Could not scan mail')
+  }
+  finally {
+    scanning.value = false
+  }
+}
 
 async function save() {
   busy.value = true
@@ -73,7 +99,7 @@ async function save() {
     <div class="chead"><h3>Checks from email</h3></div>
     <div class="cbody settings-form">
       <p class="settings-help">
-        Off until you turn it on. Incoming mail with “check”, “cheque”, or “payment enclosed” and an image or PDF is read with the same OpenRouter vision model as service-log extraction. A check is recorded only when the payer, the memo, and the amount all match. Anything else waits on the Checks page. Routing and account numbers are not stored.
+        Off until you turn it on. Incoming mail with “check”, “cheque”, or “payment enclosed” and an image or PDF is read with the same OpenRouter vision model as service-log extraction. A check is recorded on the invoices named in the memo when the payer and the amount match. It then shows on those invoices and on the customer. Routing and account numbers are not stored.
       </p>
       <div class="tglrow">
         <div>
@@ -89,6 +115,9 @@ async function save() {
         Look back from
         <input v-model="form.checkLookbackDate" type="date">
       </label>
+      <button type="button" class="btn" :disabled="scanning || !form.checkExtractionEnabled" @click="scanMail">
+        {{ scanning ? 'Scanning…' : 'Scan mail' }}
+      </button>
     </div>
 
     <div class="chead"><h3>Pay online</h3></div>

@@ -25,7 +25,7 @@ import { logNumberDisplay } from '~/utils/service-logs-ui'
 import { phoneDisplay } from '~/utils/phone-ui'
 import { isMessageLinkRoute, messageLinkFetchQuery } from '~/utils/message-link-access'
 import { previewLineGrossAmount, previewLineTypeBreakdown } from '~/utils/invoice-creator-ui'
-import { paymentMethodLabel } from '~/utils/invoice-payment-ui'
+import { paymentMethodLabel, paymentReferenceLabel } from '~/utils/invoice-payment-ui'
 import { invoiceDetailSummaryRows } from '~/utils/invoice-editor-ui'
 import InvoicePriceStack from '~/components/invoices/InvoicePriceStack.vue'
 import { syncFetchErrorMessage } from '~/utils/fetch-blob-error'
@@ -137,6 +137,8 @@ const { data, refresh, error } = useFetch<{
     paidAt: string
     method: string
     reference: string | null
+    memo?: string | null
+    extracted?: Record<string, unknown> | null
     amount: string
   }>
 }>(() => (idValid.value && canLoadInvoice.value ? `/api/invoices/${id.value}` : null), {
@@ -780,13 +782,16 @@ const summaryRows = computed(() => {
           <div class="tscroll">
             <table class="tbl">
               <thead>
-                <tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr>
+                <tr><th>Date</th><th>Method</th><th>Detail</th><th class="num">Amount</th></tr>
               </thead>
               <tbody>
                 <tr v-for="payment in recordedPayments" :key="payment.id">
                   <td>{{ invoiceDateDisplay(payment.paidAt) }}</td>
                   <td>{{ paymentMethodLabel(payment.method) }}</td>
-                  <td class="mono">{{ payment.reference || '—' }}</td>
+                  <td>
+                    {{ paymentReferenceLabel(payment.method, payment.reference, payment.extracted) }}
+                    <span v-if="payment.memo" class="sub">{{ payment.memo }}</span>
+                  </td>
                   <td class="num">{{ moneyDisplay(payment.amount) }}</td>
                 </tr>
                 <tr v-if="!recordedPayments.length">

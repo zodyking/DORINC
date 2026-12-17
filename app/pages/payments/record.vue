@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import {
-  allocateToChosenInvoices,
   PAYMENT_METHODS,
+  paymentMethodLabel,
+  paymentReferenceLabel,
   type PaymentMethod,
 } from '~/utils/invoice-payment-ui'
 import { invoiceDateDisplay, moneyDisplay } from '~/utils/invoices-ui'
-import { addMoney, compareMoney } from '#shared/money'
+import { addMoney, compareMoney, subtractMoney } from '#shared/money'
 import { syncFetchErrorMessage } from '~/utils/fetch-blob-error'
 
 definePageMeta({ layout: 'staff', permission: 'invoices.record_payment.all' })
@@ -16,7 +17,6 @@ interface OpenInvoice {
   invoiceDate: string
   dueDate: string | null
   balanceDue: string
-  total: string
   customerId: string | null
 }
 
@@ -25,36 +25,71 @@ interface CustomerOption {
   displayName: string
 }
 
+const METHOD_ORDER: PaymentMethod[] = ['check', 'credit_card', 'ach', 'wire', 'cash']
+
 const route = useRoute()
 const router = useRouter()
 
-const customerId = ref(typeof route.query.customerId === 'string' ? route.query.customerId : '')
+function queryInvoiceIds() {
+  const fromList = typeof route.query.invoiceIds === 'string'
+    ? route.query.invoiceIds.split(',').filter(Boolean)
+    : []
+  const single = typeof route.query.invoiceId === 'string' ? [route.query.invoiceId] : []
+  return [...new Set([...fromList, ...single])]
+}
+
+const rawCustomerId = typeof route.query.customerId === 'string' ? route.query.customerId : ''
+const presetCustomerId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCustomerId)
+  ? rawCustomerId
+  : ''
+const presetInvoiceId = typeof route.query.invoiceId === 'string' ? route.query.invoiceId : ''
+
+const step = ref<1 | 2 | 3>(1)
+const booting = ref(Boolean(presetCustomerId || presetInvoiceId))
+const customerId = ref('')
+const chosenCustomer = ref<CustomerOption | null>(null)
+const customerSearch = ref('')
+const customerSearchSent = ref('')
 const amount = ref('')
 const paidDate = ref(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()))
 const method = ref<PaymentMethod>('check')
-const reference = ref('')
+const checkNumber = ref('')
+const cardLast4 = ref('')
+const approvalCode = ref('')
+const achConfirmation = ref('')
+const wireReference = ref('')
 const memo = ref('')
 const allocations = reactive<Record<string, string>>({})
 const busy = ref(false)
 const reading = ref(false)
 const errorMessage = ref('')
 const checkNote = ref('')
-const prefilled = ref(false)
 const fileId = ref<string | null>(null)
 const checkFile = ref<File | null>(null)
 const checkPreview = ref('')
 const pendingCheckApplications = ref<Array<{ invoiceId: string, amount: string }> | null>(null)
+const holdCheckFile = ref(false)
+const presetApplied = ref(false)
 
-const { data: customersData } = useClientFetch<{ items: CustomerOption[] }>('/api/customers', {
-  query: { pageSize: 200, sort: 'name-asc' },
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(customerSearch, (value) => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    customerSearchSent.value = value.trim()
+  }, 200)
 })
-const { data: payConfig } = useClientFetch<{ onlinePaymentsReady: boolean }>('/api/payments/config')
 
-const { data: openData, pending: openPending, refresh: refreshOpen } = useClientFetch<{ items: OpenInvoice[] }>(
+const { data: customersData, pending: customersPending, error: customersError } = useClientFetch<{ items: CustomerOption[] }>(
+  '/api/payments/customers',
+  { query: computed(() => (customerSearchSent.value ? { q: customerSearchSent.value } : {})) },
+)
+const { data: payConfig } = useClientFetch<{ onlinePaymentsReady: boolean }>('/api/payments/config')
+const { data: openData, pending: openPending } = useClientFetch<{ items: OpenInvoice[] }>(
   () => (customerId.value ? '/api/payments/open-invoices' : null),
   { query: computed(() => ({ customerId: customerId.value })) },
 )
 
+const customers = computed(() => customersData.value?.items ?? [])
 const invoices = computed(() => openData.value?.items ?? [])
 const appliedTotal = computed(() =>
   invoices.value.reduce((sum, invoice) => addMoney(sum, allocations[invoice.id] || '0'), '0.00'),
@@ -62,57 +97,53 @@ const appliedTotal = computed(() =>
 const balanced = computed(() =>
   compareMoney(amount.value || '0', '0') > 0 && compareMoney(appliedTotal.value, amount.value || '0') === 0,
 )
+const methods = computed(() =>
+  METHOD_ORDER.map(value => PAYMENT_METHODS.find(item => item.value === value)!),
+)
 
-function queryInvoiceIds() {
-  const fromList = typeof route.query.invoiceIds === 'string'
-    ? route.query.invoiceIds.split(',').filter(Boolean)
-    : []
-  const single = typeof route.query.invoiceId === 'string' ? [route.query.invoiceId] : []
-  return [...fromList, ...single]
-}
-
-function applyAmounts(next: Record<string, string>) {
-  for (const invoice of invoices.value) allocations[invoice.id] = next[invoice.id] ?? ''
-}
-
-/** Fill only the invoices the customer is paying, in the order they were named or selected. */
-function applyChosen(ids: string[], paymentAmount?: string) {
-  const ordered = ids
-    .map(id => invoices.value.find(invoice => invoice.id === id))
-    .filter((invoice): invoice is OpenInvoice => !!invoice)
-  if (!ordered.length) {
-    applyAmounts({})
-    return
+function applyNamed(applications: Array<{ invoiceId: string, amount: string }>) {
+  for (const invoice of invoices.value) {
+    allocations[invoice.id] = applications.find(item => item.invoiceId === invoice.id)?.amount ?? ''
   }
-  const total = ordered.reduce((sum, invoice) => addMoney(sum, invoice.balanceDue), '0.00')
-  const paying = paymentAmount && compareMoney(paymentAmount, '0') > 0 ? paymentAmount : total
-  if (!paymentAmount) amount.value = total
-  applyAmounts(allocateToChosenInvoices(paying, ordered))
 }
-
-const holdCheckFile = ref(false)
 
 watch(invoices, (rows) => {
   if (!rows.length) return
   if (pendingCheckApplications.value) {
-    const named = pendingCheckApplications.value
+    applyNamed(pendingCheckApplications.value)
     pendingCheckApplications.value = null
-    prefilled.value = true
-    applyAmounts(Object.fromEntries(rows.map(invoice => [
-      invoice.id,
-      named.find(slice => slice.invoiceId === invoice.id)?.amount ?? '',
-    ])))
+    presetApplied.value = true
     return
   }
-  if (prefilled.value) return
-  prefilled.value = true
-  applyChosen(queryInvoiceIds(), amount.value || undefined)
-}, { immediate: true })
+  if (presetApplied.value) return
+  const ids = queryInvoiceIds().filter(id => rows.some(invoice => invoice.id === id))
+  if (!ids.length) return
+  presetApplied.value = true
+  const chosen = ids
+    .map(id => rows.find(invoice => invoice.id === id))
+    .filter((invoice): invoice is OpenInvoice => !!invoice)
+  if (!amount.value) {
+    amount.value = chosen.reduce((sum, invoice) => addMoney(sum, invoice.balanceDue), '0.00')
+    for (const invoice of rows) {
+      allocations[invoice.id] = ids.includes(invoice.id) ? invoice.balanceDue : ''
+    }
+    return
+  }
+  let remaining = amount.value
+  for (const invoice of rows) {
+    if (!ids.includes(invoice.id) || compareMoney(remaining, '0') <= 0) {
+      allocations[invoice.id] = ''
+      continue
+    }
+    const slice = compareMoney(remaining, invoice.balanceDue) >= 0 ? invoice.balanceDue : remaining
+    allocations[invoice.id] = slice
+    remaining = subtractMoney(remaining, slice)
+  }
+})
 
-watch(customerId, () => {
-  if (pendingCheckApplications.value) return
-  prefilled.value = false
-  if (holdCheckFile.value) {
+watch(customerId, (next, prev) => {
+  if (!prev || next === prev) return
+  if (pendingCheckApplications.value || holdCheckFile.value) {
     holdCheckFile.value = false
     return
   }
@@ -120,21 +151,58 @@ watch(customerId, () => {
   for (const key of Object.keys(allocations)) allocations[key] = ''
 })
 
-async function resolveCustomerFromInvoice() {
-  const invoiceId = typeof route.query.invoiceId === 'string' ? route.query.invoiceId : ''
-  if (!invoiceId || customerId.value) return
+onMounted(async () => {
+  if (!booting.value) return
   try {
-    const res = await $fetch<{ invoice: { customerId: string | null } }>(`/api/invoices/${invoiceId}`)
-    if (res.invoice.customerId) customerId.value = res.invoice.customerId
+    let id = presetCustomerId
+    if (!id && presetInvoiceId) {
+      const res = await $fetch<{ invoice: { customerId: string | null } }>(`/api/invoices/${presetInvoiceId}`)
+      id = res.invoice.customerId ?? ''
+    }
+    if (!id) return
+    const found = await $fetch<{ selected: CustomerOption | null }>('/api/payments/customers', {
+      query: { selectedId: id },
+    })
+    if (!found.selected) {
+      errorMessage.value = 'That customer could not be opened'
+      return
+    }
+    chosenCustomer.value = found.selected
+    customerId.value = found.selected.id
+    step.value = 2
   }
   catch {
-    errorMessage.value = 'Could not open that invoice'
+    errorMessage.value = 'Could not open that customer'
   }
+  finally {
+    booting.value = false
+  }
+})
+
+function pickCustomer(customer: CustomerOption) {
+  chosenCustomer.value = customer
+  customerId.value = customer.id
+  errorMessage.value = ''
 }
 
-onMounted(() => {
-  void resolveCustomerFromInvoice()
-})
+function paymentReference() {
+  if (method.value === 'check') return checkNumber.value.trim() || null
+  if (method.value === 'credit_card') return cardLast4.value.trim() || null
+  if (method.value === 'ach') return achConfirmation.value.trim() || null
+  if (method.value === 'wire') return wireReference.value.trim() || null
+  return null
+}
+
+function detailsError() {
+  if (compareMoney(amount.value || '0', '0') <= 0) return 'Enter the amount'
+  if (!paidDate.value) return 'Enter the date'
+  if (method.value === 'check' && !checkNumber.value.trim()) return 'Enter the check number'
+  if (method.value === 'check' && !fileId.value) return 'Add a photo or PDF of the check'
+  if (method.value === 'credit_card' && !/^\d{4}$/.test(cardLast4.value.trim())) return 'Enter the last 4 digits of the card'
+  if (method.value === 'ach' && !achConfirmation.value.trim()) return 'Enter the confirmation number'
+  if (method.value === 'wire' && !wireReference.value.trim()) return 'Enter the wire reference'
+  return ''
+}
 
 async function onCheckSelected(event: Event) {
   const input = event.target as HTMLInputElement
@@ -143,6 +211,7 @@ async function onCheckSelected(event: Event) {
   if (checkPreview.value) URL.revokeObjectURL(checkPreview.value)
   checkFile.value = file
   checkPreview.value = file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+  fileId.value = null
   await readCheck(file)
 }
 
@@ -158,7 +227,6 @@ async function readCheck(file: File) {
       amount: string
       checkDate: string
       checkNumber: string
-      payer: string
       memo: string
       customerId: string | null
       fileId: string | null
@@ -168,7 +236,7 @@ async function readCheck(file: File) {
     method.value = 'check'
     if (result.amount) amount.value = result.amount
     if (/^\d{4}-\d{2}-\d{2}$/.test(result.checkDate)) paidDate.value = result.checkDate
-    reference.value = result.checkNumber
+    checkNumber.value = result.checkNumber
     memo.value = result.memo
     fileId.value = result.fileId
     if (result.applications.length) {
@@ -178,18 +246,22 @@ async function readCheck(file: File) {
         : 'Filled from the check. The invoices named on it do not add up to the amount, so review the split.'
     }
     else {
-      checkNote.value = 'Filled the amount, date, and check number. The check did not name an invoice, so enter what this check pays.'
+      checkNote.value = 'Filled the amount, date, and check number. The check did not name an invoice, so choose what it pays.'
     }
     if (result.customerId && result.customerId !== customerId.value) {
       if (!result.applications.length) holdCheckFile.value = true
-      customerId.value = result.customerId
+      const found = await $fetch<{ selected: CustomerOption | null }>('/api/payments/customers', {
+        query: { selectedId: result.customerId },
+      })
+      if (found.selected) {
+        chosenCustomer.value = found.selected
+        customerId.value = found.selected.id
+      }
     }
     else if (result.applications.length) {
-      applyAmounts(Object.fromEntries(invoices.value.map(invoice => [
-        invoice.id,
-        result.applications.find(slice => slice.invoiceId === invoice.id)?.amount ?? '',
-      ])))
+      applyNamed(result.applications)
       pendingCheckApplications.value = null
+      presetApplied.value = true
     }
   }
   catch (err) {
@@ -200,19 +272,51 @@ async function readCheck(file: File) {
   }
 }
 
-async function submit() {
-  errorMessage.value = ''
+function goToPayment() {
   if (!customerId.value) {
     errorMessage.value = 'Choose a customer'
     return
   }
-  if (method.value === 'check' && checkFile.value && !fileId.value) {
-    await readCheck(checkFile.value)
-  }
-  if (method.value === 'check' && !fileId.value) {
-    errorMessage.value = 'Add a photo or PDF of the check'
+  errorMessage.value = ''
+  step.value = 2
+}
+
+async function goToInvoices() {
+  if (method.value === 'check' && checkFile.value && !fileId.value) await readCheck(checkFile.value)
+  const problem = detailsError()
+  if (problem) {
+    errorMessage.value = problem
     return
   }
+  errorMessage.value = ''
+  step.value = 3
+}
+
+function remainingExcept(invoiceId: string) {
+  const others = invoices.value.reduce(
+    (sum, invoice) => (invoice.id === invoiceId ? sum : addMoney(sum, allocations[invoice.id] || '0')),
+    '0.00',
+  )
+  const left = subtractMoney(amount.value || '0', others)
+  return compareMoney(left, '0') < 0 ? '0.00' : left
+}
+
+function invoiceChecked(invoice: OpenInvoice) {
+  return compareMoney(allocations[invoice.id] || '0', '0') > 0
+}
+
+function toggleInvoice(invoice: OpenInvoice, checked: boolean) {
+  if (!checked) {
+    allocations[invoice.id] = ''
+    return
+  }
+  const left = remainingExcept(invoice.id)
+  const slice = compareMoney(left, invoice.balanceDue) >= 0 ? invoice.balanceDue : left
+  allocations[invoice.id] = compareMoney(slice, '0') > 0 ? slice : ''
+}
+
+async function submit() {
+  errorMessage.value = ''
   if (!balanced.value) {
     errorMessage.value = 'The invoice amounts must add up to the payment'
     return
@@ -229,13 +333,16 @@ async function submit() {
         amount: amount.value,
         paidAt: paidDate.value,
         method: method.value,
-        reference: reference.value || null,
-        memo: memo.value || null,
-        fileId: fileId.value,
+        reference: paymentReference(),
+        memo: memo.value.trim() || null,
+        approvalCode: method.value === 'credit_card' ? approvalCode.value.trim() || null : null,
+        fileId: method.value === 'check' ? fileId.value : null,
         applications,
       },
     })
-    const back = applications.length === 1 ? `/invoices/${applications[0]!.invoiceId}` : '/invoices/reconcile'
+    const back = applications.length === 1
+      ? `/invoices/${applications[0]!.invoiceId}`
+      : `/customers/${customerId.value}`
     await router.push(back)
   }
   catch (err) {
@@ -273,132 +380,313 @@ async function payOnline() {
 <template>
   <section class="page active">
     <div class="pagehead">
-      <div>
-        <h2>Record payment</h2>
-        <p>Apply the payment to the invoices the customer is paying. A check needs its image so the amount, date, number, and memo can be filled in.</p>
-      </div>
-      <div style="display:flex; gap:8px;">
-        <NuxtLink to="/payments/checks" class="btn">Checks to review</NuxtLink>
-        <NuxtLink to="/invoices" class="btn">Invoices</NuxtLink>
+      <h2>Record payment</h2>
+      <p>Choose who paid, enter that payment, then apply it to the invoices it covers.</p>
+    </div>
+
+    <ol class="pay-steps" aria-label="Steps">
+      <li :class="{ on: step === 1, done: step > 1 }">1. Customer</li>
+      <li :class="{ on: step === 2, done: step > 2 }">2. Payment</li>
+      <li :class="{ on: step === 3 }">3. Invoices</li>
+    </ol>
+
+    <p v-if="booting" class="empty">Opening this customer…</p>
+
+    <div v-else-if="step === 1" class="card">
+      <div class="chead"><h3>Who paid</h3></div>
+      <div class="cbody">
+        <label class="fld">
+          Search customers
+          <input v-model="customerSearch" type="search" placeholder="Name" autocomplete="off">
+        </label>
+        <p v-if="chosenCustomer" class="help">Selected: {{ chosenCustomer.displayName }}</p>
+        <p v-if="customersError" class="help" style="color:#dc2626;">Could not load customers.</p>
+        <p v-else-if="customersPending" class="help">Loading customers…</p>
+        <div v-else class="pay-list">
+          <button
+            v-for="customer in customers"
+            :key="customer.id"
+            type="button"
+            class="pay-person"
+            :class="{ on: customer.id === customerId }"
+            @click="pickCustomer(customer)"
+          >
+            {{ customer.displayName }}
+          </button>
+          <p v-if="!customers.length" class="empty">No customers match.</p>
+        </div>
+        <p v-if="errorMessage" class="help" style="color:#dc2626;">{{ errorMessage }}</p>
+        <button type="button" class="btn primary" :disabled="!customerId" @click="goToPayment">Continue</button>
       </div>
     </div>
 
-    <div class="cols">
-      <div class="card">
-        <div class="chead"><h3>Payment</h3></div>
-        <div class="cbody">
-          <label class="fld">
-            Customer
-            <select v-model="customerId">
-              <option value="">Choose a customer</option>
-              <option v-for="customer in customersData?.items ?? []" :key="customer.id" :value="customer.id">
-                {{ customer.displayName }}
-              </option>
-            </select>
-          </label>
-          <label class="fld">
-            Amount
-            <input v-model="amount" type="number" step="0.01" min="0" inputmode="decimal">
-          </label>
-          <label class="fld">
-            Date
-            <input v-model="paidDate" type="date" required>
-          </label>
-          <label class="fld">
-            Method
-            <select v-model="method">
-              <option v-for="item in PAYMENT_METHODS" :key="item.value" :value="item.value">{{ item.label }}</option>
-            </select>
-          </label>
-          <label v-if="method === 'check'" class="fld">
-            Check image
-            <input
-              type="file"
-              accept="image/*,application/pdf"
-              aria-label="Check image"
-              @change="onCheckSelected"
-            >
-            <span class="help">{{ reading ? 'Reading the check…' : 'A photo or PDF of the check is required.' }}</span>
-          </label>
-          <img
-            v-if="method === 'check' && checkPreview"
-            :src="checkPreview"
-            alt="Check"
-            style="max-width:100%; height:auto; border:1px solid #e2e8f0;"
-          >
-          <p v-if="checkNote" class="help">{{ checkNote }}</p>
-          <label class="fld">
-            Reference
-            <input v-model="reference" type="text" maxlength="100" placeholder="Check number or card reference">
-          </label>
-          <label class="fld">
-            Memo
-            <textarea v-model="memo" rows="3" maxlength="2000" />
-          </label>
-          <p v-if="errorMessage" class="help" style="color:#dc2626;">{{ errorMessage }}</p>
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button type="button" class="btn primary" :disabled="busy || !balanced" @click="submit">
-              {{ busy ? 'Saving…' : 'Record payment' }}
-            </button>
-            <button
-              v-if="payConfig?.onlinePaymentsReady"
-              type="button"
-              class="btn"
-              :disabled="busy"
-              @click="payOnline"
-            >
-              Pay online
-            </button>
-          </div>
+    <div v-else-if="step === 2" class="card">
+      <div class="chead">
+        <h3>Payment from {{ chosenCustomer?.displayName }}</h3>
+        <div class="right">
+          <button type="button" class="btn sm" @click="step = 1">Change customer</button>
         </div>
       </div>
+      <div class="cbody">
+        <p class="help" style="margin-top:0;">Method</p>
+        <div class="pay-methods" role="radiogroup" aria-label="Payment method">
+          <button
+            v-for="item in methods"
+            :key="item.value"
+            type="button"
+            :aria-pressed="method === item.value"
+            :class="{ on: method === item.value }"
+            @click="method = item.value"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+        <label class="fld">
+          Amount
+          <input v-model="amount" type="number" step="0.01" min="0" inputmode="decimal">
+        </label>
+        <label class="fld">
+          Date
+          <input v-model="paidDate" type="date" required>
+        </label>
 
-      <div class="card">
-        <div class="chead">
-          <h3>Open invoices</h3>
-          <span class="help">Applied {{ moneyDisplay(appliedTotal) }} of {{ moneyDisplay(amount || '0') }}</span>
+        <template v-if="method === 'check'">
+          <label class="fld">
+            Check number
+            <input v-model="checkNumber" type="text" inputmode="numeric" maxlength="20" autocomplete="off">
+          </label>
+          <label class="fld">
+            Check image
+            <input type="file" accept="image/*,application/pdf" aria-label="Check image" @change="onCheckSelected">
+            <span class="help">{{ reading ? 'Reading the check…' : 'A photo or PDF is required. The amount, date, number, and memo are filled from it.' }}</span>
+          </label>
+          <img
+            v-if="checkPreview"
+            :src="checkPreview"
+            alt="Check"
+            class="pay-check"
+          >
+        </template>
+
+        <template v-else-if="method === 'credit_card'">
+          <label class="fld">
+            Last 4 digits
+            <input v-model="cardLast4" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4242">
+            <span class="help">The full card number is not stored.</span>
+          </label>
+          <label class="fld">
+            Approval code
+            <input v-model="approvalCode" type="text" maxlength="40" autocomplete="off">
+          </label>
+        </template>
+
+        <label v-else-if="method === 'ach'" class="fld">
+          Confirmation number
+          <input v-model="achConfirmation" type="text" maxlength="100" autocomplete="off">
+        </label>
+
+        <label v-else-if="method === 'wire'" class="fld">
+          Wire reference
+          <input v-model="wireReference" type="text" maxlength="100" autocomplete="off">
+        </label>
+
+        <label class="fld">
+          Memo
+          <textarea v-model="memo" rows="3" maxlength="2000" />
+        </label>
+        <p v-if="checkNote" class="help">{{ checkNote }}</p>
+        <p v-if="errorMessage" class="help" style="color:#dc2626;">{{ errorMessage }}</p>
+        <div class="pay-actions">
+          <button type="button" class="btn" @click="step = 1">Back</button>
+          <button type="button" class="btn primary" :disabled="reading" @click="goToInvoices">
+            {{ reading ? 'Reading…' : 'Continue' }}
+          </button>
         </div>
-        <div class="tscroll">
-          <p v-if="!customerId" class="empty">Choose a customer to see open invoices.</p>
-          <p v-else-if="openPending" class="empty">Loading invoices…</p>
-          <table v-else class="tbl">
-            <thead>
-              <tr>
-                <th>Invoice</th>
-                <th>Due</th>
-                <th class="num">Balance</th>
-                <th class="num">Apply</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="invoice in invoices" :key="invoice.id">
-                <td>
-                  <NuxtLink :to="`/invoices/${invoice.id}`">{{ invoice.invoiceNumberFormatted }}</NuxtLink>
-                </td>
-                <td>{{ invoiceDateDisplay(invoice.dueDate || invoice.invoiceDate) }}</td>
-                <td class="num">{{ moneyDisplay(invoice.balanceDue) }}</td>
-                <td class="num">
+      </div>
+    </div>
+
+    <div v-else class="card">
+      <div class="chead">
+        <h3>Invoices this payment covers</h3>
+        <span class="right help">Applied {{ moneyDisplay(appliedTotal) }} of {{ moneyDisplay(amount || '0') }}</span>
+      </div>
+      <div class="cbody">
+        <p class="help" style="margin-top:0;">
+          {{ chosenCustomer?.displayName }} · {{ paymentMethodLabel(method) }} ·
+          {{ paymentReferenceLabel(method, paymentReference(), method === 'credit_card' ? { approvalCode } : null) }}
+          <span v-if="memo.trim()"> · {{ memo.trim() }}</span>
+        </p>
+      </div>
+      <div class="tscroll">
+        <p v-if="openPending" class="empty">Loading invoices…</p>
+        <table v-else class="tbl">
+          <thead>
+            <tr>
+              <th>Pay</th>
+              <th>Invoice</th>
+              <th>Due</th>
+              <th class="num">Balance</th>
+              <th class="num">Apply</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="invoice in invoices" :key="invoice.id">
+              <td>
+                <label class="pay-check-hit">
                   <input
-                    v-model="allocations[invoice.id]"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    :max="invoice.balanceDue"
-                    :aria-label="`Amount for ${invoice.invoiceNumberFormatted}`"
-                    style="width:7rem;"
+                    type="checkbox"
+                    :checked="invoiceChecked(invoice)"
+                    :aria-label="`Pay ${invoice.invoiceNumberFormatted}`"
+                    @change="toggleInvoice(invoice, ($event.target as HTMLInputElement).checked)"
                   >
-                </td>
-              </tr>
-              <tr v-if="!invoices.length">
-                <td colspan="4" class="empty">No open invoices.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="cbody">
-          <button type="button" class="btn sm" @click="refreshOpen()">Refresh</button>
+                </label>
+              </td>
+              <td>
+                <NuxtLink :to="`/invoices/${invoice.id}`">{{ invoice.invoiceNumberFormatted }}</NuxtLink>
+              </td>
+              <td>{{ invoiceDateDisplay(invoice.dueDate || invoice.invoiceDate) }}</td>
+              <td class="num">{{ moneyDisplay(invoice.balanceDue) }}</td>
+              <td class="num">
+                <input
+                  v-model="allocations[invoice.id]"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  :max="invoice.balanceDue"
+                  :aria-label="`Amount for ${invoice.invoiceNumberFormatted}`"
+                  style="width:7rem;"
+                >
+              </td>
+            </tr>
+            <tr v-if="!invoices.length">
+              <td colspan="5" class="empty">No open invoices for this customer.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="cbody">
+        <p v-if="errorMessage" class="help" style="color:#dc2626;">{{ errorMessage }}</p>
+        <div class="pay-actions">
+          <button type="button" class="btn" @click="step = 2">Back</button>
+          <button type="button" class="btn primary" :disabled="busy || !balanced" @click="submit">
+            {{ busy ? 'Saving…' : 'Record payment' }}
+          </button>
+          <button
+            v-if="method === 'credit_card' && payConfig?.onlinePaymentsReady"
+            type="button"
+            class="btn"
+            :disabled="busy"
+            @click="payOnline"
+          >
+            Charge card online
+          </button>
         </div>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.pay-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+}
+.pay-steps li {
+  flex: 1 1 140px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  padding: 8px 12px;
+}
+.pay-steps li.on {
+  border-color: #4f46e5;
+  background: #eef2ff;
+  color: #4338ca;
+}
+.pay-steps li.done {
+  color: #0f172a;
+}
+.pay-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.pay-methods button {
+  appearance: none;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #334155;
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pay-methods button.on {
+  border-color: #4f46e5;
+  background: #4f46e5;
+  color: #fff;
+}
+.pay-methods button:focus-visible,
+.pay-person:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+.pay-list {
+  max-height: 360px;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.pay-person {
+  display: block;
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #0f172a;
+  border-radius: 10px;
+  min-height: 44px;
+  margin-bottom: 8px;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pay-person.on {
+  border-color: #4f46e5;
+  background: #eef2ff;
+}
+.pay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pay-check-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.pay-check {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 0 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+</style>

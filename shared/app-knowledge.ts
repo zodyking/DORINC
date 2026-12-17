@@ -27,7 +27,7 @@ export const APP_KNOWLEDGE_DOCS: AppKnowledgeDoc[] = [
     body: [
       'Staff app areas (permission-gated):',
       '- Dashboard: attention items, review queues, quick actions.',
-      '- Invoices: list, create wizard, detail, editor, payments, reconcile.',
+      '- Invoices: list, create wizard, detail, editor, and Record payment.',
       '- Service Logs: upload, review queue, AI extract, convert to invoice.',
       '- Customers / Vehicles: fleet CRM and unit records.',
       '- Catalog: parts, labor, fees, packages, rates.',
@@ -117,7 +117,7 @@ export const APP_KNOWLEDGE_DOCS: AppKnowledgeDoc[] = [
       'Tabs: Details | Photos (if service-log images) | PDF preview.',
       'Photos tab uses the same ServiceLogPhotoManager gallery as the editor (zoom/pan, browse).',
       'Actions (permissioned): Edit, Send/Resend, Record payment, PDF download/print, Staples PrintMe, delete/reassign when allowed.',
-      'Record payment: amount/method/date; rejects overpayment.',
+      'Record payment opens one wizard. It starts with the customer already chosen when opened from that customer or invoice. Check, card, ACH, wire, and cash each ask for their own fields. The payment then shows on the invoice and on the customer.',
       'Finalize/send generates official PDF and customer notifications.',
       'Control Panel → Invoices can enable Auto print on send. Choose a registered shop printer (the PDF goes straight there, with no email) or an email-to-print address. An optional blank service-log sheet can print along every N invoices.',
       'Susan can print an invoice or a blank service log to that printer when asked in the in-app assistant or by SMS (SMS previews first; reply YES).',

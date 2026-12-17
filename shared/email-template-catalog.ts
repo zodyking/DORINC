@@ -438,7 +438,7 @@ export const EMAIL_TEMPLATE_CATALOG: EmailTemplateDefinition[] = [
       lead: 'Stats for {{reportDateLabel}}, with a short note from Susan AI Assistant under each section.',
       noteTitle: 'Susan AI Assistant',
       noteBody: '',
-      primaryActionLabel: 'Reconcile invoices',
+      primaryActionLabel: 'Record a payment',
       htmlSource: '',
     },
     variables: [
