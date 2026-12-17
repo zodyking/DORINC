@@ -92,9 +92,11 @@ const { data: openData, pending: openPending } = useClientFetch<{ items: Custome
   { query: computed(() => ({ customerId: customerId.value })) },
 )
 
+const onlyThisInvoice = computed(() => route.query.only === '1' && queryInvoiceIds().length > 0)
 const customers = computed(() => customersData.value?.items ?? [])
 const invoices = computed(() => {
-  const rows = [...(openData.value?.items ?? [])]
+  const allowed = new Set(queryInvoiceIds())
+  const rows = (openData.value?.items ?? []).filter(row => !onlyThisInvoice.value || allowed.has(row.id))
   rows.sort((a, b) => {
     const openA = canApply(a) ? 0 : 1
     const openB = canApply(b) ? 0 : 1
@@ -269,7 +271,7 @@ async function readCheck(file: File) {
     else {
       checkNote.value = 'Filled the amount, date, and check number. The check did not name an invoice, so choose what it pays.'
     }
-    if (result.customerId && result.customerId !== customerId.value) {
+    if (!onlyThisInvoice.value && result.customerId && result.customerId !== customerId.value) {
       if (!result.applications.length) holdCheckFile.value = true
       const found = await $fetch<{ selected: CustomerOption | null }>('/api/payments/customers', {
         query: { selectedId: result.customerId },
@@ -451,24 +453,17 @@ async function payOnline() {
     <div v-else-if="step === 2" class="card">
       <div class="chead">
         <h3>Payment from {{ chosenCustomer?.displayName }}</h3>
-        <div class="right">
+        <div v-if="!onlyThisInvoice" class="right">
           <button type="button" class="btn sm" @click="step = 1">Change customer</button>
         </div>
       </div>
       <div class="cbody">
-        <p class="help" style="margin-top:0;">Method</p>
-        <div class="pay-methods" role="radiogroup" aria-label="Payment method">
-          <button
-            v-for="item in methods"
-            :key="item.value"
-            type="button"
-            :aria-pressed="method === item.value"
-            :class="{ on: method === item.value }"
-            @click="method = item.value"
-          >
-            {{ item.label }}
-          </button>
-        </div>
+        <label class="fld">
+          Method
+          <select v-model="method">
+            <option v-for="item in methods" :key="item.value" :value="item.value">{{ item.label }}</option>
+          </select>
+        </label>
         <label class="fld">
           Amount
           <input v-model="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">
@@ -568,7 +563,7 @@ async function payOnline() {
 
       <aside class="card pay-invoices">
         <div class="chead">
-          <h3>{{ chosenCustomer ? `${chosenCustomer.displayName} invoices` : 'Invoices' }}</h3>
+          <h3>{{ onlyThisInvoice ? 'This invoice' : (chosenCustomer ? `${chosenCustomer.displayName} invoices` : 'Invoices') }}</h3>
           <span v-if="customerId" class="right help">{{ moneyDisplay(appliedTotal) }} of {{ moneyDisplay(paymentAmount) }}</span>
         </div>
         <p v-if="!customerId" class="empty">Choose a customer to see their invoices.</p>
@@ -693,31 +688,6 @@ async function payOnline() {
 .pay-steps li.done {
   color: #0f172a;
 }
-.pay-methods {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 16px;
-}
-.pay-methods button {
-  appearance: none;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  color: #334155;
-  border-radius: 999px;
-  min-height: 44px;
-  padding: 8px 14px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.pay-methods button.on {
-  border-color: #4f46e5;
-  background: #4f46e5;
-  color: #fff;
-}
-.pay-methods button:focus-visible,
 .pay-person:focus-visible {
   outline: 2px solid #4f46e5;
   outline-offset: 2px;

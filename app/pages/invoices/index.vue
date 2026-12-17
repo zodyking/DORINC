@@ -491,6 +491,7 @@ async function exportCsv() {
                   :invoice-id="row.id"
                   :invoice-label="row.invoiceNumberFormatted"
                   :status="row.status"
+                  :balance-due="row.balanceDue"
                   @changed="retryLoad"
                 />
               </td>

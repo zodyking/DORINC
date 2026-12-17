@@ -11,6 +11,7 @@ const props = defineProps<{
   invoiceId: string
   invoiceLabel: string
   status: InvoiceStatus
+  balanceDue: string
 }>()
 
 const emit = defineEmits<{ changed: [] }>()
@@ -21,6 +22,7 @@ const ready = computed(() => auth.loaded)
 const sendRef = ref<InstanceType<typeof SendInvoiceButton> | null>(null)
 
 const canSendPerm = computed(() => auth.can('invoices.send.all'))
+const canRecordPerm = computed(() => auth.can('invoices.record_payment.all'))
 const canUpdatePerm = computed(() => auth.can('invoices.update.all'))
 const canDeletePerm = computed(() => auth.can('deletion_requests.submit.all'))
 const canGeneratePdf = computed(() => auth.can('invoices.generate_pdf.all') || auth.can('invoices.read.all'))
@@ -36,6 +38,11 @@ const editAllowed = computed(() => canUpdatePerm.value && isInvoiceEditable(prop
 const deleteAllowed = computed(() => canDeletePerm.value && props.status !== 'void' && props.status !== 'paid')
 
 const sendLabel = computed(() => (isResend.value ? 'Resend' : 'Send'))
+const recordAllowed = computed(() =>
+  canRecordPerm.value
+  && props.status === 'sent'
+  && Number.parseFloat(props.balanceDue) > 0,
+)
 
 const sendTitle = computed(() => {
   if (!canSendPerm.value) return 'You do not have permission to send invoices'
@@ -170,6 +177,14 @@ async function printViaStaples() {
       >
         {{ sendLabel }}
       </button>
+      <NuxtLink
+        v-if="recordAllowed"
+        :to="`/payments/record?invoiceId=${invoiceId}&only=1`"
+        class="btn"
+        title="Record a payment for this invoice"
+      >
+        Record payment
+      </NuxtLink>
       <button
         v-if="canPrint"
         type="button"
