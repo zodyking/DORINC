@@ -412,7 +412,7 @@ async function markUnpaid() {
   }
 }
 
-const viewTab = ref<'detail' | 'photos' | 'pdf'>('detail')
+const viewTab = ref<'detail' | 'payments' | 'photos' | 'pdf'>('detail')
 const pdfPreviewRef = ref<{ refit: () => void } | null>(null)
 const sendRef = ref<{ openModal: () => void } | null>(null)
 
@@ -554,7 +554,7 @@ const summaryRows = computed(() => {
         </button>
         <NuxtLink
           v-if="canRecordPayment && showRecordPayment"
-          :to="`/payments/record?invoiceId=${id}&customerId=${invoice.customerId ?? ''}`"
+          :to="`/payments/record?invoiceId=${id}&customerId=${invoice.customerId ?? ''}&only=1`"
           class="btn primary"
         >
           Record payment
@@ -684,7 +684,7 @@ const summaryRows = computed(() => {
     </div>
     <p v-if="forceReleaseError" class="help" style="color:#dc2626; margin:-8px 0 16px;">{{ forceReleaseError }}</p>
 
-    <div v-if="canGeneratePdf || hasServiceLogPhotos" class="ed-tabs-wrap">
+    <div class="ed-tabs-wrap">
       <div class="ed-tabs" role="tablist" aria-label="Invoice views">
         <button
           type="button"
@@ -695,6 +695,17 @@ const summaryRows = computed(() => {
           @click="viewTab = 'detail'"
         >
           Details
+        </button>
+        <button
+          type="button"
+          class="ed-tab"
+          :class="{ on: viewTab === 'payments' }"
+          role="tab"
+          :aria-selected="viewTab === 'payments'"
+          @click="viewTab = 'payments'"
+        >
+          Payments
+          <span v-if="recordedPayments.length" class="ed-tab-pill">{{ recordedPayments.length }}</span>
         </button>
         <button
           v-if="hasServiceLogPhotos"
@@ -777,33 +788,6 @@ const summaryRows = computed(() => {
           </div>
         </div>
 
-        <div v-if="recordedPayments.length || Number.parseFloat(invoice.amountPaid) > 0" class="card">
-          <div class="chead"><h3>Payments</h3></div>
-          <div class="tscroll">
-            <table class="tbl">
-              <thead>
-                <tr><th>Date</th><th>Method</th><th>Detail</th><th class="num">Amount</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="payment in recordedPayments" :key="payment.id">
-                  <td>{{ invoiceDateDisplay(payment.paidAt) }}</td>
-                  <td>{{ paymentMethodLabel(payment.method) }}</td>
-                  <td>
-                    {{ paymentReferenceLabel(payment.method, payment.reference, payment.extracted) }}
-                    <span v-if="payment.memo" class="sub">{{ payment.memo }}</span>
-                  </td>
-                  <td class="num">{{ moneyDisplay(payment.amount) }}</td>
-                </tr>
-                <tr v-if="!recordedPayments.length">
-                  <td>{{ invoiceDateDisplay(invoice.invoiceDate) }}</td>
-                  <td>Recorded</td>
-                  <td class="mono">—</td>
-                  <td class="num">{{ moneyDisplay(invoice.amountPaid) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
 
       <div class="stack">
@@ -881,6 +865,41 @@ const summaryRows = computed(() => {
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <div v-show="viewTab === 'payments'" class="inv-detail-body">
+      <div class="card">
+        <div class="chead">
+          <h3>Payments</h3>
+          <div v-if="canRecordPayment && showRecordPayment" class="right">
+            <NuxtLink
+              :to="`/payments/record?invoiceId=${id}&customerId=${invoice.customerId ?? ''}&only=1`"
+              class="btn sm primary"
+            >
+              Record payment
+            </NuxtLink>
+          </div>
+        </div>
+        <div v-if="recordedPayments.length" class="tscroll">
+          <table class="tbl">
+            <thead>
+              <tr><th>Date</th><th>Method</th><th>Detail</th><th class="num">Amount</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="payment in recordedPayments" :key="payment.id">
+                <td>{{ invoiceDateDisplay(payment.paidAt) }}</td>
+                <td>{{ paymentMethodLabel(payment.method) }}</td>
+                <td>
+                  {{ paymentReferenceLabel(payment.method, payment.reference, payment.extracted) }}
+                  <span v-if="payment.memo" class="sub">{{ payment.memo }}</span>
+                </td>
+                <td class="num">{{ moneyDisplay(payment.amount) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="empty" style="display:block;">No payments on this invoice yet.</div>
       </div>
     </div>
 
