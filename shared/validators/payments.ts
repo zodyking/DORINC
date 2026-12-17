@@ -11,6 +11,7 @@ export const recordPaymentSchema = z.object({
   method: invoicePaymentMethodSchema,
   reference: z.string().max(100).nullish(),
   memo: z.string().max(2000).nullish(),
+  approvalCode: z.string().trim().max(40).nullish(),
   applications: z.array(z.object({
     invoiceId: uuidSchema,
     amount: money,

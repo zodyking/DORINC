@@ -19,6 +19,7 @@ export default defineEventHandler(async (event) => {
       memo: body.memo,
       source: 'manual',
       fileId: body.fileId,
+      extracted: body.approvalCode ? { approvalCode: body.approvalCode } : undefined,
       applications: body.applications,
     })
     return { payment: result.payment }

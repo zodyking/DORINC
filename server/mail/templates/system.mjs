@@ -715,7 +715,7 @@ export function buildDailySummaryEmail({
       { label: 'Awaiting approval', value: String(invoiceStats?.pendingManagerApprovalCount ?? 0) },
     ],
     primaryAction: base
-      ? { href: `${base}/invoices/reconcile`, label: 'Reconcile invoices' }
+      ? { href: `${base}/payments/record`, label: 'Record a payment' }
       : undefined,
     secondaryAction: base && hasBilling
       ? { href: `${base}/billing`, label: 'Open billing' }

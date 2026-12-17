@@ -247,10 +247,11 @@ export async function listPaymentsForInvoice(db: Db, invoiceId: string) {
     paidAt: payments.paidAt,
     method: payments.method,
     reference: payments.reference,
+    memo: payments.memo,
+    extracted: payments.extracted,
     amount: paymentApplications.amount,
     status: payments.status,
     source: payments.source,
-    memo: payments.memo,
   })
     .from(paymentApplications)
     .innerJoin(payments, eq(payments.id, paymentApplications.paymentId))
@@ -260,6 +261,61 @@ export async function listPaymentsForInvoice(db: Db, invoiceId: string) {
     ))
     .orderBy(desc(payments.paidAt), desc(payments.createdAt))
   return rows
+}
+
+export async function listPaymentsForCustomer(db: Db, customerId: string) {
+  const rows = await db.select({
+    id: payments.id,
+    paidAt: payments.paidAt,
+    method: payments.method,
+    reference: payments.reference,
+    memo: payments.memo,
+    extracted: payments.extracted,
+    amount: payments.amount,
+    invoiceId: paymentApplications.invoiceId,
+    invoiceNumber: invoices.invoiceNumber,
+    applied: paymentApplications.amount,
+  })
+    .from(payments)
+    .leftJoin(paymentApplications, eq(paymentApplications.paymentId, payments.id))
+    .leftJoin(invoices, eq(invoices.id, paymentApplications.invoiceId))
+    .where(and(eq(payments.customerId, customerId), eq(payments.status, 'recorded')))
+    .orderBy(desc(payments.paidAt), desc(payments.createdAt))
+
+  const grouped: Array<{
+    id: string
+    paidAt: string
+    method: PaymentMethod
+    reference: string | null
+    memo: string | null
+    extracted: Record<string, unknown> | null
+    amount: string
+    invoices: Array<{ id: string, invoiceNumberFormatted: string, amount: string }>
+  }> = []
+  for (const row of rows) {
+    let payment = grouped.find(item => item.id === row.id)
+    if (!payment) {
+      payment = {
+        id: row.id,
+        paidAt: row.paidAt,
+        method: row.method,
+        reference: row.reference,
+        memo: row.memo,
+        extracted: row.extracted,
+        amount: row.amount,
+        invoices: [],
+      }
+      grouped.push(payment)
+    }
+    if (row.invoiceId && row.invoiceNumber != null && row.applied) {
+      payment.invoices.push({
+        id: row.invoiceId,
+        invoiceNumberFormatted: formatInvoiceNumber(row.invoiceNumber),
+        amount: row.applied,
+      })
+    }
+  }
+  return grouped
 }
 
 export async function listOpenInvoicesForCustomer(db: Db, customerId: string) {

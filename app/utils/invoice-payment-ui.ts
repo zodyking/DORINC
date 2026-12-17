@@ -16,6 +16,25 @@ export function paymentMethodLabel(method: PaymentMethod | string): string {
   return PAYMENT_METHODS.find(m => m.value === method)?.label ?? method
 }
 
+/** One line for a payment’s own number: check number, card last 4, confirmation, or wire reference. */
+export function paymentReferenceLabel(
+  method: string,
+  reference: string | null | undefined,
+  extracted?: Record<string, unknown> | null,
+): string {
+  const ref = (reference ?? '').trim()
+  const approval = typeof extracted?.approvalCode === 'string' ? extracted.approvalCode.trim() : ''
+  if (method === 'check') return ref ? `Check #${ref}` : 'Check'
+  if (method === 'credit_card') {
+    const last4 = ref ? `Card •••• ${ref}` : 'Card'
+    return approval ? `${last4} · Approval ${approval}` : last4
+  }
+  if (method === 'ach') return ref ? `Confirmation ${ref}` : 'ACH'
+  if (method === 'wire') return ref ? `Wire ${ref}` : 'Wire'
+  if (method === 'cash') return 'Cash'
+  return ref || '—'
+}
+
 /** True when invoice can accept a payment (sent with open balance). */
 export function canRecordPaymentOnInvoice(status: string, balanceDue: string): boolean {
   return status === 'sent' && compareMoney(balanceDue, '0') > 0

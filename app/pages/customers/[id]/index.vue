@@ -6,6 +6,7 @@ import {
   moneyDisplay,
   type InvoiceStatus,
 } from '~/utils/invoices-ui'
+import { paymentMethodLabel, paymentReferenceLabel } from '~/utils/invoice-payment-ui'
 import { avColor, initials } from '~/utils/users-ui'
 import { formatPhoneDisplay, phoneDisplay } from '~/utils/phone-ui'
 import { messageLinkFetchQuery } from '~/utils/message-link-access'
@@ -106,7 +107,26 @@ const primary = computed(() => contacts.value.find(c => c.isPrimary) ?? contacts
 const canCreateInvoice = computed(() => auth.can('invoices.create.all'))
 const canRecordPayment = computed(() => auth.can('invoices.record_payment.all'))
 const canReadInvoices = computed(() => auth.can('invoices.read.all'))
-const canUpdateCustomer = computed(() => auth.can('customers.update.all'))
+
+interface CustomerPayment {
+  id: string
+  paidAt: string
+  method: string
+  reference: string | null
+  memo: string | null
+  extracted: Record<string, unknown> | null
+  amount: string
+  invoices: Array<{ id: string, invoiceNumberFormatted: string, amount: string }>
+}
+
+const paymentsUrl = computed(() => (
+  canReadInvoices.value ? `/api/customers/${customerId.value}/payments` : null
+))
+const { data: paymentsData } = useClientFetch<{ items: CustomerPayment[] }>(
+  () => paymentsUrl.value,
+  { watch: [paymentsUrl] },
+)
+const customerPayments = computed(() => paymentsData.value?.items ?? [])
 const taxExemptionDocument = computed(() => data.value?.taxExemptionDocument ?? null)
 
 // Fleet units for this customer (P1-10)
@@ -445,6 +465,57 @@ const CRED_STATUS_LABELS: Record<string, string> = { queued: 'Queued', sent: 'Se
               </table>
             </div>
             <div v-else class="empty" style="display:block;">No invoices yet.</div>
+          </div>
+
+          <div v-if="canReadInvoices" class="card">
+            <div class="chead">
+              <h3>Payments · {{ customerPayments.length }}</h3>
+              <div class="right">
+                <NuxtLink
+                  v-if="canRecordPayment"
+                  :to="`/payments/record?customerId=${customer.id}`"
+                  class="btn sm"
+                >
+                  Record payment
+                </NuxtLink>
+              </div>
+            </div>
+            <div v-if="customerPayments.length" class="tscroll">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Method</th>
+                    <th>Detail</th>
+                    <th>Invoices</th>
+                    <th class="num">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="payment in customerPayments" :key="payment.id">
+                    <td>{{ invoiceDateDisplay(payment.paidAt) }}</td>
+                    <td>{{ paymentMethodLabel(payment.method) }}</td>
+                    <td>
+                      {{ paymentReferenceLabel(payment.method, payment.reference, payment.extracted) }}
+                      <span v-if="payment.memo" class="sub">{{ payment.memo }}</span>
+                    </td>
+                    <td>
+                      <NuxtLink
+                        v-for="invoice in payment.invoices"
+                        :key="invoice.id"
+                        :to="`/invoices/${invoice.id}`"
+                        style="display:block;"
+                      >
+                        {{ invoice.invoiceNumberFormatted }}
+                      </NuxtLink>
+                      <span v-if="!payment.invoices.length">—</span>
+                    </td>
+                    <td class="num">{{ moneyDisplay(payment.amount) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="empty" style="display:block;">No payments yet.</div>
           </div>
 
           <div class="card">

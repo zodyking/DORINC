@@ -301,17 +301,10 @@ async function exportCsv() {
         </button>
         <NuxtLink
           v-if="canRecordPayment"
-          to="/invoices/reconcile"
+          to="/payments/record"
           class="btn"
         >
-          Invoice Reconciliation
-        </NuxtLink>
-        <NuxtLink
-          v-if="canRecordPayment"
-          to="/payments/checks"
-          class="btn"
-        >
-          Checks
+          Record payment
         </NuxtLink>
         <button type="button" class="btn" :disabled="exportBusy" @click="exportCsv">
           {{ exportBusy ? 'Exporting…' : 'Export CSV' }}
