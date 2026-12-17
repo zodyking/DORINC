@@ -85,7 +85,6 @@ const nav = computed<NavSection[]>(() => {
       items: [
         { label: 'Dashboard', to: '/dashboard', icon: 'dashboard' },
         { label: 'Invoices', to: '/invoices', icon: 'invoices', permission: 'invoices.read.all' },
-        { label: 'Record payment', to: '/payments/record', icon: 'invoices', permission: 'invoices.record_payment.all' },
         { label: 'Customers', to: '/customers', icon: 'customers', permission: 'customers.read.all' },
         { label: 'Vehicles', to: '/vehicles', icon: 'vehicles', permission: 'vehicles.read.all' },
         { label: 'Service Logs', to: '/service-logs', icon: 'service-logs', permission: ['service_logs.read.all', 'service_logs.read.own'] },

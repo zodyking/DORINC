@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { formatInvoiceNumber, invoices } from '../db/schema/invoices'
 import {
@@ -341,6 +341,34 @@ export async function listOpenInvoicesForCustomer(db: Db, customerId: string) {
 
   return rows.map(row => ({
     ...row,
+    invoiceNumberFormatted: formatInvoiceNumber(row.invoiceNumber),
+  }))
+}
+
+/** Every invoice for the payment screen, including paid ones, so status and balance stay visible. */
+export async function listCustomerInvoicesForPayment(db: Db, customerId: string) {
+  const rows = await db.select({
+    id: invoices.id,
+    invoiceNumber: invoices.invoiceNumber,
+    invoiceDate: invoices.invoiceDate,
+    dueDate: invoices.dueDate,
+    total: invoices.total,
+    balanceDue: invoices.balanceDue,
+    status: invoices.status,
+    customerId: invoices.customerId,
+  })
+    .from(invoices)
+    .where(and(
+      eq(invoices.customerId, customerId),
+      isNull(invoices.archivedAt),
+      ne(invoices.status, 'void'),
+    ))
+    .orderBy(desc(invoices.invoiceDate), desc(invoices.invoiceNumber))
+
+  return rows.map(row => ({
+    ...row,
+    total: row.total ?? '0',
+    balanceDue: row.balanceDue ?? '0',
     invoiceNumberFormatted: formatInvoiceNumber(row.invoiceNumber),
   }))
 }
