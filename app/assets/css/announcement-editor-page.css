@@ -1,0 +1,60 @@
+/* Shared by the new and edit login message pages (loaded as scoped styles). */
+.ann-page {
+  max-width: 1480px;
+  padding-bottom: 96px;
+}
+
+.ann-note {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.ann-note.is-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+.ann-save-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  /* Right padding keeps the buttons clear of the floating assistant button. */
+  padding: 10px 72px 10px 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(10px);
+}
+.ann-save-bar-note {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ann-save-bar-note.is-error { color: #b91c1c; font-weight: 600; }
+.ann-save-bar-note.is-ok { color: #15803d; font-weight: 600; }
+
+@media (max-width: 640px) {
+  .ann-save-bar {
+    flex-wrap: wrap;
+    bottom: 8px;
+    padding: 10px;
+  }
+  .ann-save-bar-note { flex: 1 1 100%; }
+  .ann-save-bar .btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+  }
+}
