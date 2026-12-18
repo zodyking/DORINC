@@ -42,6 +42,12 @@ export async function assertCanReadFile(event: H3Event, db: Db, file: FileOwnerR
     }
   }
 
+  if (file.ownerEntityType === 'announcement') {
+    if (hasPermission(event, 'system.admin.all')) return
+    const { staffCanViewAnnouncementFiles } = await import('./announcements.service')
+    if (await staffCanViewAnnouncementFiles(db, file.ownerEntityId, auth.user.id, auth.user.accountType)) return
+  }
+
   if (file.ownerEntityType === 'customer') {
     if (hasPermission(event, 'customers.read.all')) return
     if (auth.user.accountType === 'customer') {

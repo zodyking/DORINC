@@ -93,6 +93,7 @@ export const REQUIRED_BACKUP_TABLES = Object.freeze([
   'announcements',
   'announcement_targets',
   'announcement_acknowledgements',
+  'announcement_responses',
   'billing_integrations',
 
   // ops
