@@ -32,6 +32,8 @@ export const REQUIRED_BACKUP_TABLES = Object.freeze([
   'invoices',
   'invoice_line_items',
   'invoice_files',
+  'payments',
+  'payment_applications',
   'estimates',
   'estimate_line_items',
   'estimate_files',
