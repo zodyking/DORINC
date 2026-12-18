@@ -5,3 +5,218 @@
     url('/images/auth-login-bg.png') center / cover no-repeat fixed;
   color: #0f172a;
 }
+
+/*
+ * Message body typography. The editor surface and the message card both use
+ * `.ann-prose`, so what the author sees is what staff get. Tailwind's preflight
+ * strips list markers and heading sizes, so every element is styled here.
+ */
+.ann-prose {
+  --ann-ink: #0f172a;
+  --ann-body: #334155;
+  --ann-muted: #64748b;
+  --ann-line: #e2e8f0;
+  --ann-accent: #4f46e5;
+  color: var(--ann-body);
+  font-size: 15.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.ann-prose > :first-child { margin-top: 0; }
+.ann-prose > :last-child { margin-bottom: 0; }
+
+.ann-prose p { margin: 0 0 0.9em; }
+/* A blank line the author left stays a blank line, as it looks in the editor. */
+.ann-prose p:empty::before { content: '\200b'; }
+
+.ann-prose h1,
+.ann-prose h2,
+.ann-prose h3,
+.ann-prose h4 {
+  color: var(--ann-ink);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin: 1.5em 0 0.5em;
+}
+.ann-prose h1,
+.ann-prose h2 { font-size: 1.32em; }
+.ann-prose h3 { font-size: 1.1em; }
+.ann-prose h4 { font-size: 1em; }
+
+.ann-prose strong,
+.ann-prose b { color: var(--ann-ink); font-weight: 650; }
+.ann-prose em,
+.ann-prose i { font-style: italic; }
+.ann-prose u { text-decoration: underline; text-underline-offset: 3px; }
+.ann-prose s,
+.ann-prose strike,
+.ann-prose del { text-decoration: line-through; color: var(--ann-muted); }
+.ann-prose small { font-size: 0.86em; color: var(--ann-muted); }
+.ann-prose sub,
+.ann-prose sup { font-size: 0.75em; }
+
+.ann-prose a {
+  color: var(--ann-accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: #c7d2fe;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ann-prose a:hover { text-decoration-color: currentColor; }
+.ann-prose a:focus-visible { outline: 2px solid var(--ann-accent); outline-offset: 2px; }
+
+.ann-prose ul,
+.ann-prose ol {
+  margin: 0 0 0.9em;
+  padding-left: 1.45em;
+}
+.ann-prose ul { list-style: disc; }
+.ann-prose ol { list-style: decimal; }
+.ann-prose ul ul { list-style: circle; }
+.ann-prose li { margin: 0.25em 0; padding-left: 0.2em; }
+.ann-prose li::marker { color: var(--ann-accent); font-weight: 600; }
+.ann-prose li > p { margin: 0; }
+.ann-prose li > ul,
+.ann-prose li > ol { margin: 0.25em 0 0; }
+
+.ann-prose blockquote {
+  margin: 1.1em 0;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid #c7d2fe;
+  color: #475569;
+  font-style: italic;
+}
+.ann-prose blockquote > :last-child { margin-bottom: 0; }
+
+.ann-prose mark {
+  background-color: #fef08a;
+  color: inherit;
+  padding: 0.08em 0.22em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.ann-prose code {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  background: #f1f5f9;
+  border: 1px solid var(--ann-line);
+  color: #be185d;
+  padding: 0.1em 0.38em;
+  border-radius: 6px;
+}
+.ann-prose pre {
+  margin: 1.1em 0;
+  padding: 14px 16px;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 12px;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+.ann-prose pre code {
+  background: none;
+  border: 0;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.ann-prose hr {
+  border: 0;
+  height: 1px;
+  background: var(--ann-line);
+  margin: 1.6em 0;
+}
+
+.ann-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.1em 0;
+  border-radius: 12px;
+}
+.ann-prose img[data-align='center'] { margin-left: auto; margin-right: auto; }
+.ann-prose img[data-align='right'] { margin-left: auto; }
+.ann-prose figure { margin: 1.1em 0; }
+.ann-prose figcaption { font-size: 0.86em; color: var(--ann-muted); margin-top: 6px; }
+
+.ann-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.1em 0;
+  font-size: 0.94em;
+}
+.ann-prose th,
+.ann-prose td {
+  border: 1px solid var(--ann-line);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.ann-prose th { background: #f8fafc; color: var(--ann-ink); font-weight: 650; }
+
+/* Callouts: a tinted box with a tone stripe and icon. */
+.ann-prose [data-callout] {
+  --ann-callout-bg: #eef2ff;
+  --ann-callout-line: #c7d2fe;
+  --ann-callout-ink: #3730a3;
+  position: relative;
+  margin: 1.2em 0;
+  padding: 14px 16px 14px 48px;
+  border: 1px solid var(--ann-callout-line);
+  border-radius: 14px;
+  background: var(--ann-callout-bg);
+  color: #1e293b;
+}
+.ann-prose [data-callout]::before {
+  content: 'i';
+  position: absolute;
+  left: 14px;
+  top: 15px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--ann-callout-ink);
+  color: #fff;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 1;
+}
+.ann-prose [data-callout] > :first-child { margin-top: 0; }
+.ann-prose [data-callout] > :last-child { margin-bottom: 0; }
+.ann-prose [data-callout] strong,
+.ann-prose [data-callout] h2,
+.ann-prose [data-callout] h3 { color: var(--ann-callout-ink); }
+
+.ann-prose [data-callout='success'] {
+  --ann-callout-bg: #ecfdf5;
+  --ann-callout-line: #a7f3d0;
+  --ann-callout-ink: #047857;
+}
+.ann-prose [data-callout='success']::before { content: '✓'; }
+.ann-prose [data-callout='warning'] {
+  --ann-callout-bg: #fffbeb;
+  --ann-callout-line: #fde68a;
+  --ann-callout-ink: #b45309;
+}
+.ann-prose [data-callout='warning']::before { content: '!'; }
+.ann-prose [data-callout='danger'] {
+  --ann-callout-bg: #fef2f2;
+  --ann-callout-line: #fecaca;
+  --ann-callout-ink: #b91c1c;
+}
+.ann-prose [data-callout='danger']::before { content: '!'; }
